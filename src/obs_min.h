@@ -1,0 +1,59 @@
+// So o que este filtro usa da biblioteca do OBS (obs.dll, 28 ou mais novo), declarado aqui para nao depender do codigo fonte dele.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+
+#define OBS_DLL extern "C" __declspec(dllimport)
+struct obs_source_t; struct obs_data_t; struct obs_properties_t; struct obs_property_t; struct obs_module_t;
+struct gs_effect_t; struct gs_texrender_t; struct gs_stagesurf_t; struct gs_texture_t;
+struct vec4 { alignas(16) float v[4]; };
+
+struct obs_source_info {                             // ate onde interessa: o registro recebe o tamanho
+    const char *id; int type; uint32_t output_flags;
+    const char *(*get_name)(void *);
+    void *(*create)(obs_data_t *, obs_source_t *);
+    void (*destroy)(void *);
+    uint32_t (*get_width)(void *); uint32_t (*get_height)(void *);
+    void (*get_defaults)(obs_data_t *);
+    obs_properties_t *(*get_properties)(void *);
+    void (*update)(void *, obs_data_t *);
+    void (*activate)(void *); void (*deactivate)(void *); void (*show)(void *); void (*hide)(void *);
+    void (*video_tick)(void *, float);
+    void (*video_render)(void *, gs_effect_t *);
+};
+enum { TIPO_FILTRO = 1, SAIDA_VIDEO = 1 << 0, COR_BGRA = 5, SEM_PROFUNDIDADE = 0, MISTURA_ZERO = 0, MISTURA_UM = 1, LIMPA_COR = 1,
+       TEXTO_SENHA = 1, TEXTO_AVISO = 3, LOG_AVISO = 200, LOG_NORMAL = 300 };
+
+OBS_DLL void obs_register_source_s(const obs_source_info *, size_t);
+OBS_DLL void obs_source_skip_video_filter(obs_source_t *);
+OBS_DLL obs_source_t *obs_filter_get_target(const obs_source_t *);
+OBS_DLL uint32_t obs_source_get_base_width(obs_source_t *);
+OBS_DLL uint32_t obs_source_get_base_height(obs_source_t *);
+OBS_DLL void obs_source_video_render(obs_source_t *);
+OBS_DLL const char *obs_data_get_string(obs_data_t *, const char *);
+OBS_DLL void obs_data_set_default_string(obs_data_t *, const char *, const char *);
+OBS_DLL obs_properties_t *obs_properties_create();
+OBS_DLL obs_property_t *obs_properties_add_text(obs_properties_t *, const char *, const char *, int);
+OBS_DLL obs_property_t *obs_properties_add_button(obs_properties_t *, const char *, const char *, bool (*)(obs_properties_t *, obs_property_t *, void *));
+OBS_DLL obs_property_t *obs_properties_get(obs_properties_t *, const char *);
+OBS_DLL void obs_property_set_description(obs_property_t *, const char *);
+OBS_DLL void obs_enter_graphics();
+OBS_DLL void obs_leave_graphics();
+OBS_DLL gs_texrender_t *gs_texrender_create(int, int);
+OBS_DLL void gs_texrender_destroy(gs_texrender_t *);
+OBS_DLL void gs_texrender_reset(gs_texrender_t *);
+OBS_DLL bool gs_texrender_begin(gs_texrender_t *, uint32_t, uint32_t);
+OBS_DLL void gs_texrender_end(gs_texrender_t *);
+OBS_DLL gs_texture_t *gs_texrender_get_texture(const gs_texrender_t *);
+OBS_DLL gs_stagesurf_t *gs_stagesurface_create(uint32_t, uint32_t, int);
+OBS_DLL void gs_stagesurface_destroy(gs_stagesurf_t *);
+OBS_DLL bool gs_stagesurface_map(gs_stagesurf_t *, uint8_t **, uint32_t *);
+OBS_DLL void gs_stagesurface_unmap(gs_stagesurf_t *);
+OBS_DLL void gs_stage_texture(gs_stagesurf_t *, gs_texture_t *);
+OBS_DLL void gs_clear(uint32_t, const vec4 *, float, uint8_t);
+OBS_DLL void gs_ortho(float, float, float, float, float, float);
+OBS_DLL void gs_blend_state_push();
+OBS_DLL void gs_blend_state_pop();
+OBS_DLL void gs_blend_function(int, int);
+OBS_DLL uint64_t os_gettime_ns();
+OBS_DLL void blog(int, const char *, ...);

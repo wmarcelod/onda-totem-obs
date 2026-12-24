@@ -1,0 +1,14 @@
+param([string]$Saida = (Join-Path $env:TEMP 'onda-totem'))
+# Compila o filtro com o MSVC, sem runtime a instalar. A biblioteca de importacao sai da lista de funcoes da obs.dll.
+$ErrorActionPreference = 'Stop'
+$O = $PSScriptRoot; $D = $Saida
+$M = (Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*", "$env:ProgramFiles\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1).FullName
+$K = "${env:ProgramFiles(x86)}\Windows Kits\10"; $V = (Get-ChildItem "$K\Include" -Directory | Where-Object Name -like '10.*' | Sort-Object Name | Select-Object -Last 1).Name
+$env:INCLUDE = "$M\include;$K\Include\$V\ucrt;$K\Include\$V\um;$K\Include\$V\shared"; $env:LIB = "$M\lib\x64;$K\Lib\$V\ucrt\x64;$K\Lib\$V\um\x64"; $env:PATH = "$M\bin\Hostx64\x64;$env:PATH"
+New-Item -ItemType Directory -Force "$D\obj" | Out-Null
+$f = Select-String -Path "$O\obs_min.h" -Pattern '^OBS_DLL .*?(\w+)\(' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+"LIBRARY obs.dll`r`nEXPORTS`r`n" + ($f -join "`r`n") | Out-File "$D\obj\obs.def" -Encoding ascii
+lib /nologo /machine:x64 /def:"$D\obj\obs.def" /out:"$D\obj\obs.lib" | Out-Null
+cl /nologo /std:c++20 /O2 /MT /EHsc /W3 /utf-8 /LD "$O\plugin.cpp" "$O\visao.cpp" "$O\onda.cpp" /Fo"$D\obj\" /Fe"$D\obj\onda-totem.dll" /link "$D\obj\obs.lib" gdi32.lib winhttp.lib
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+Get-Item "$D\obj\onda-totem.dll" | Select-Object FullName, Length

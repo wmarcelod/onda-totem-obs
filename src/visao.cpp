@@ -1,0 +1,627 @@
+#define NOMINMAX
+#include "visao.h"
+#include "mapa.h"
+#include "muro.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <windows.h>
+
+static const int DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};
+static const int ALCANCE = 16;                       // casas do cone
+static const int LINHAS = 13, BASE = 10;             // linhas de uma letra; a base fica embaixo da linha 9
+static const int BARRA = 31, MEIO = 15, SOBE = 3;    // a barra de vida: 31 x 4; a base do nome fica 3 linhas acima dela
+static const double JOGADOR[2] = {7.27, 4.73}, BICHO[2] = {7.52, 4.92};      // a barra de quem esta na casa do meio, em casas
+static const double PERDE = .62;                      // o mesmo, pelo brilho, para quem ja foi achado
+static const double PARECE = .4;                     // o quanto o minimapa pode diferir do mapa (1 - correlacao)
+static const int MAPA_LARG = 106, MAPA_ALT = 109, CENTRO_X = 53, CENTRO_Y = 54;
+
+static inline int brilho(const uint8_t *p) { return std::max({p[0], p[1], p[2]}); }
+static int divide(int a, int b) { int q = a / b; return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q; }
+static double resto(double v) { return v - std::floor(v + .5); }
+
+// ------------------------------------------------------------------ mapa
+Mapa::Mapa() : x0(MAPA_X), y0(MAPA_Y), w(MAPA_W), h(MAPA_H) {
+    for (auto &a : MAPA) {
+        auto &v = andares[a.z];
+        v.reserve((size_t)w * h);
+        for (size_t i = 0; i + 1 < a.n; i += 2) v.insert(v.end(), a.dados[i], a.dados[i + 1]);
+    }
+    for (auto &t : TOTENS) totens.push_back({t[0], t[1], t[2]});
+    for (auto &[z, v] : andares) {
+        auto &s = suaves[z]; s.assign(v.size() * 3, 0);
+        for (int y = 1; y + 1 < h; y++) for (int x = 1; x + 1 < w; x++) for (int k = 0; k < 3; k++) {
+            int t = 0; for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) t += (2 - std::abs(i)) * (2 - std::abs(j)) * MAPA_CORES[v[(size_t)(y + i) * w + x + j]][k];
+            s[((size_t)y * w + x) * 3 + k] = (uint8_t)(t / 16);
+        }
+    }
+}
+const uint8_t *Mapa::bgr(int x, int y, int z, bool suave) const {
+    static const uint8_t preto[3] = {0, 0, 0};
+    auto a = suaves.find(z);
+    if (a == suaves.end() || x < x0 || y < y0 || x >= x0 + w || y >= y0 + h) return preto;
+    return suave ? &a->second[((size_t)(y - y0) * w + x - x0) * 3] : MAPA_CORES[cor(x, y, z)];
+}
+
+bool Mapa::segura(const Casa &c) const {
+    for (auto &p : PAREDES) {
+        int i = c[1] - p.y0, j = c[0] - p.x0;
+        if (p.z == c[2] && i >= 0 && j >= 0 && i < p.h && j < p.w && p.casas[(size_t)i * p.w + j] == '#') return true;
+    }
+    return false;
+}
+
+std::vector<Casa> Mapa::linha(const Casa &t, int lado, int frente, int desvio) {
+    std::vector<Casa> r;
+    for (int k = 1; k <= frente; k++) {
+        int d = divide(desvio * k, frente);          // arredonda sempre para o oeste e para o norte
+        if (DX[lado]) r.push_back({t[0] + k * DX[lado], t[1] + d, t[2]});
+        else r.push_back({t[0] + d, t[1] + k * DY[lado], t[2]});
+    }
+    return r;
+}
+
+bool Mapa::pega(const Casa &c, int lado, const std::set<Casa> &muros) const {
+    for (auto &t : totens) {
+        if (t[2] != c[2]) continue;
+        int vx = c[0] - t[0], vy = c[1] - t[1], frente = vx * DX[lado] + vy * DY[lado], desvio = DX[lado] ? vy : vx;
+        if (frente < 1 || frente > ALCANCE || std::abs(desvio) > frente) continue;
+        bool livre = true;
+        for (auto &p : linha(t, lado, frente, desvio)) if (segura(p) || muros.count(p)) { livre = false; break; }
+        if (livre) return true;
+    }
+    return false;
+}
+
+// ------------------------------------------------------------------ letras: a mesma fonte do jogo, desenhada pelo Windows
+Fonte::Fonte() {
+    HDC dc = CreateCompatibleDC(nullptr);
+    HFONT f = CreateFontA(-11, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, NONANTIALIASED_QUALITY, DEFAULT_PITCH, "Verdana");
+    BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = 40; bi.bmiHeader.biHeight = -24; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    void *bits = nullptr; HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (dc && f && bm) {
+        HGDIOBJ a = SelectObject(dc, f), b = SelectObject(dc, bm);
+        SetTextColor(dc, 0xffffff); SetBkMode(dc, TRANSPARENT); SetTextAlign(dc, TA_BASELINE | TA_LEFT);
+        for (int c = 32; c < 127; c++) {
+            memset(bits, 0, 40 * 24 * 4);
+            char s[2] = {(char)c, 0}; SIZE t{}; GetTextExtentPoint32A(dc, s, 1, &t);
+            TextOutA(dc, 4, 14, s, 1); GdiFlush();
+            Letra &l = letras[c]; l.avanco = t.cx; l.larg = t.cx + 2; l.tinta.assign((size_t)l.larg * LINHAS, 0); l.borda = l.tinta;
+            for (int y = 0; y < LINHAS; y++) for (int x = 0; x < l.larg; x++)
+                l.tinta[(size_t)y * l.larg + x] = (((uint32_t *)bits)[(size_t)(y + 14 - BASE) * 40 + x + 3] & 0xffffff) != 0;
+            for (int y = 0; y < LINHAS; y++) for (int x = 0; x < l.larg; x++) if (!l.tinta[(size_t)y * l.larg + x])
+                for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)
+                    if (y + i >= 0 && y + i < LINHAS && x + j >= 0 && x + j < l.larg && l.tinta[(size_t)(y + i) * l.larg + x + j]) l.borda[(size_t)y * l.larg + x] = 1;
+            ok = ok || (c == 'M' && std::count(l.tinta.begin(), l.tinta.end(), 1) > 20);
+        }
+        SelectObject(dc, a); SelectObject(dc, b);
+    }
+    DeleteObject(bm); DeleteObject(f); DeleteDC(dc);
+}
+int Fonte::largura(const std::string &s) const { int w = 0; for (unsigned char c : s) w += letras[c < 128 ? c : '?'].avanco; return w; }
+
+// ------------------------------------------------------------------ barras de vida
+static char cor_de_vida(int b, int g, int r) {
+    if (g > 60 && g > r * 1.06 && g > b * 1.06) return 'V';
+    if (std::min(r, g) > 60 && b < .6 * std::min(r, g) && std::abs(r - g) < .25 * std::max(r, g)) return 'A';
+    return r > 60 && r > 1.7 * g && r > 1.7 * b ? 'R' : 0;
+}
+
+static const uint8_t ESCUDOS[2][144] = {                  // brilho do escudo de lider e do de membro, 12 x 12
+    {92, 51, 112, 108, 121, 112, 100, 94, 101, 55, 88, 89, 51, 255, 67, 55, 53, 58, 51, 55, 55, 250, 51, 105, 48, 217, 255, 255, 255, 254, 253, 248, 247, 216, 56, 91, 44, 216, 216, 239, 255, 253, 246, 106, 75, 197, 59, 104, 46, 223, 222, 211, 225, 255, 215, 196, 90, 205, 60, 88, 50, 217, 218, 97, 191, 189, 202, 92, 184, 205, 59, 71, 96, 87, 199, 234, 118, 206, 96, 210, 202, 85, 112, 89, 92, 74, 175, 237, 250, 97, 231, 222, 193, 78, 97, 89, 105, 113, 70, 215, 245, 255, 236, 197, 71, 114, 95, 94, 98, 119, 119, 71, 232, 255, 223, 84, 116, 97, 94, 89, 100, 107, 114, 117, 47, 36, 56, 96, 95, 94, 90, 92, 88, 93, 96, 99, 106, 109, 90, 90, 89, 91, 85, 87},
+    {70, 43, 82, 75, 77, 74, 72, 66, 69, 43, 73, 75, 41, 87, 56, 54, 58, 42, 42, 51, 46, 123, 53, 74, 45, 110, 158, 240, 244, 255, 214, 162, 146, 127, 62, 71, 45, 121, 166, 223, 248, 255, 216, 96, 68, 121, 60, 74, 34, 113, 156, 170, 191, 255, 142, 194, 101, 103, 52, 75, 31, 104, 146, 89, 195, 142, 201, 107, 153, 113, 58, 68, 69, 42, 142, 200, 84, 201, 89, 168, 161, 53, 74, 71, 67, 41, 128, 203, 231, 80, 218, 180, 162, 57, 81, 84, 74, 72, 33, 178, 220, 255, 219, 187, 55, 83, 80, 84, 73, 74, 73, 48, 190, 242, 201, 60, 74, 74, 79, 81, 81, 81, 87, 80, 32, 30, 25, 74, 74, 75, 83, 83, 74, 78, 86, 83, 82, 85, 74, 79, 83, 87, 79, 77}};
+
+// quanto a figura neste canto parece o escudo da party
+static double parece_escudo(const Quadro &q, int x, int y) {
+    if (x < 0 || y < 0 || x + 12 > q.w || y + 12 > q.h) return 0;
+    double melhor = 0;
+    for (auto &e : ESCUDOS) {
+        double sa = 0, sb = 0, aa = 0, bb = 0, ab = 0;
+        for (int k = 0; k < 144; k++) { double u = brilho(q.em(x + k % 12, y + k / 12)), v = e[k]; sa += u; sb += v; aa += u * u; bb += v * v; ab += u * v; }
+        aa -= sa * sa / 144; bb -= sb * sb / 144; ab -= sa * sb / 144;
+        if (aa > 0) melhor = std::max(melhor, ab / std::sqrt(aa * bb));
+    }
+    return melhor;
+}
+
+std::vector<Barra> Visao::barras(const Quadro &q) const {
+    std::vector<Barra> r;
+    int X0 = std::max(1, (int)janela->x), Y0 = std::max(16, (int)janela->y);
+    int X1 = std::min(q.w - 1, (int)(janela->x + janela->w)), Y1 = std::min(q.h - 6, (int)(janela->y + janela->h) - 4);
+    const int ESCURO = 58;
+    int larg = X1 - X0;
+    if (larg < 100 || Y1 - Y0 < 80) return r;
+    std::vector<uint8_t> v((size_t)larg * (Y1 - Y0 + 4));
+    for (int y = Y0; y < Y1 + 4; y++) for (int x = 0; x < larg; x++) v[(size_t)(y - Y0) * larg + x] = (uint8_t)brilho(q.em(X0 + x, y));
+    for (int y = Y0; y < Y1; y++) {
+        const uint8_t *a = &v[(size_t)(y - Y0) * larg], *b = a + larg, *c = b + larg, *d = c + larg;
+        int sa = 0, sd = 0;
+        for (int x = 0; x < BARRA; x++) sa += a[x] < ESCURO, sd += d[x] < ESCURO;
+        for (int x = 0; x + BARRA < larg; x++) {
+            if (sa >= 27 && sd >= 27 && b[x + 1] > 62 && c[x + 1] > 62 && b[x] < .7 * b[x + 1] && a[x + 1] < .7 * b[x + 1] && d[x + 1] < .7 * c[x + 1]) {
+                int m[3] = {0, 0, 0}, n = 0;
+                for (int k = 1; k < 5; k++) for (int j = 1; j < 3; j++, n++) for (int i = 0; i < 3; i++) m[i] += q.em(X0 + x + k, y + j)[i];
+                for (int &k : m) k /= n;
+                int alto = std::max({m[0], m[1], m[2]}), cheia = 0, falha = 0;
+                for (int k = 1; k < 30; k++) {
+                    if (std::max(b[x + k], c[x + k]) > std::max(48, alto / 2)) cheia += 1 + falha, falha = 0;
+                    else if (++falha > 1) break;
+                }
+                int sobra = 0; for (int k = cheia + 2; k < 30; k++) sobra += b[x + k] < ESCURO + 12;
+                bool fim = b[x + 30] < .75 * alto && c[x + 30] < .75 * alto;
+                char cor = cor_de_vida(m[0], m[1], m[2]);
+                if (cor && cheia > 0 && fim && sobra >= .8 * std::max(0, 28 - cheia)) {
+                    Barra o{X0 + x, y, (int)std::lround(100. * cheia / 29), cor, false, (float)(sa + sd)};
+                    bool repetida = false;
+                    for (auto &e : r) if (std::abs(e.x - o.x) < 8 && std::abs(e.y - o.y) < 4) { repetida = true; if (o.firme > e.firme) e = o; break; }
+                    if (!repetida) r.push_back(o);
+                }
+            }
+            sa += (a[x + BARRA] < ESCURO) - (a[x] < ESCURO); sd += (d[x + BARRA] < ESCURO) - (d[x] < ESCURO);
+        }
+    }
+    for (auto &b : r) b.escudo = parece_escudo(q, b.x + 25, b.y + 6) > .55;       // logo abaixo e a direita
+    return r;
+}
+
+// quanto o ponto parece a tinta do nome (0 a 1): claro como as letras e da cor da vida
+static inline float tinta(const uint8_t *p, char cor, float claro) {
+    float v = (brilho(p) - .28f * claro) / (.6f * claro);
+    int outro = cor == 'V' ? std::max(p[0], p[2]) - p[1] : cor == 'A' ? p[0] - std::min(p[1], p[2]) : cor == 'R' ? std::max(p[0], p[1]) - p[2] : -1;
+    if (outro > 8) v *= .35f;
+    return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+static float claridade(const Quadro &q, int cx, int y0) {      // o brilho das letras no meio do nome
+    std::vector<int> v;
+    for (int y = y0 + 3; y < y0 + BASE; y++) for (int x = std::max(0, cx - 12); x < std::min(q.w, cx + 12); x++) if (y >= 0) v.push_back(brilho(q.em(x, y)));
+    if (v.empty()) return 200;
+    std::nth_element(v.begin(), v.begin() + v.size() * 85 / 100, v.end());
+    return (float)std::max(60, v[v.size() * 85 / 100]);
+}
+
+double Visao::nota_nome(const Quadro &q, const Barra &b, const std::string &nome) const {
+    int w = fonte.largura(nome), x0 = b.x + MEIO - (w + 1) / 2 - 1, y0 = b.y - SOBE - BASE, L = w + 2;
+    std::vector<uint8_t> m((size_t)L * LINHAS, 0);   // 1 tinta, 2 contorno
+    int pen = 0;
+    for (unsigned char c : nome) {
+        const Letra &l = fonte.letras[c < 128 ? c : '?'];
+        for (int y = 0; y < LINHAS; y++) for (int x = 0; x < l.larg && pen + x < L; x++) {
+            size_t i = (size_t)y * l.larg + x; uint8_t &o = m[(size_t)y * L + pen + x];
+            if (l.tinta[i]) o = 1; else if (l.borda[i] && !o) o = 2;
+        }
+        pen += l.avanco;
+    }
+    double melhor = 0; const float claro = claridade(q, b.x + MEIO, y0);
+    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+        double si = 0, sf = 0; int ni = 0, nf = 0;
+        for (int y = 0; y < LINHAS; y++) for (int x = 0; x < L; x++) {
+            uint8_t o = m[(size_t)y * L + x]; if (!o) continue;
+            int X = x0 + x + dx, Y = y0 + y + dy;
+            if (X < janela->x || Y < janela->y || X >= janela->x + janela->w || Y >= janela->y + janela->h) continue;
+            float v = tinta(q.em(X, Y), b.cor, claro);
+            if (o == 1) si += v, ni++; else sf += v, nf++;
+        }
+        if (ni >= 20) melhor = std::max(melhor, si / ni - sf / std::max(1, nf));
+    }
+    return melhor;
+}
+
+std::pair<std::string, double> Visao::ler_nome(const Quadro &q, const Barra &b) const {
+    static const std::string LETRAS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ '-";
+    const int R = 95, L = 2 * R + 1;
+    int cx = b.x + MEIO, y0 = b.y - SOBE - BASE;
+    if (y0 < 1 || cx - R < 0 || cx + R >= q.w) return {"", 0};
+    std::vector<float> s((size_t)L * LINHAS); const float claro = claridade(q, cx, y0);
+    for (int y = 0; y < LINHAS; y++) for (int x = 0; x < L; x++) {
+        int X = cx - R + x;
+        s[(size_t)y * L + x] = X < janela->x || X >= janela->x + janela->w ? 0 : tinta(q.em(X, y0 + y), b.cor, claro);
+    }
+    std::vector<float> coluna(L + 1, 0);             // tinta acumulada, para cobrar a que sobra em volta
+    for (int x = 0; x < L; x++) { float c = 0; for (int y = 2; y < LINHAS - 1; y++) { float v = s[(size_t)y * L + x]; c += v * v; } coluna[x + 1] = coluna[x] + c; }
+    const int n = (int)LETRAS.size();
+    std::vector<float> custo((size_t)n * L, 1e9f), tem(n, 0);
+    for (int i = 0; i < n; i++) {
+        const Letra &l = fonte.letras[(unsigned char)LETRAS[i]];
+        for (uint8_t k : l.tinta) tem[i] += k;
+        for (int x = 0; x + l.avanco < L; x++) {
+            float c = LETRAS[i] == ' ' ? 1.5f : LETRAS[i] == '-' || LETRAS[i] == '\'' ? 4.f : .8f;
+            for (int y = 0; y < LINHAS; y++) for (int k = 0; k < l.avanco; k++) {
+                float v = s[(size_t)y * L + x + k]; size_t j = (size_t)y * l.larg + k + 1;
+                c += l.tinta[j] ? (1 - v) * (1 - v) : (l.borda[j] ? 1.f : LETRAS[i] == ' ' && y > 2 && y < BASE ? .8f : .06f) * v * v;
+            }
+            custo[(size_t)i * L + x] = c;
+        }
+    }
+    std::string melhor; double nota = 0;
+    for (int ini = 2; ini < R - 6; ini++) {          // a largura do nome sai do comeco: ele e centrado na barra
+        std::vector<float> d(L + 1, 1e9f); std::vector<std::pair<int, int>> veio(L + 1, {-1, -1});
+        d[ini] = 0;
+        int fim = 2 * R - ini;
+        for (int x = ini; x < fim; x++) if (d[x] < 1e8f) for (int i = 0; i < n; i++) {
+            bool maiuscula = LETRAS[i] >= 'A' && LETRAS[i] <= 'Z';
+            char antes = x == ini ? ' ' : LETRAS[veio[x].second]; bool separa = antes == ' ' || antes == '-' || antes == '\'';
+            if (LETRAS[i] == ' ' && x != ini && (veio[x].first == ini || LETRAS[veio[veio[x].first].second] == ' ')) continue;      // palavra de uma letra so
+            if (x == ini ? !maiuscula : separa ? LETRAS[i] == ' ' || LETRAS[i] == '-' || LETRAS[i] == '\'' : maiuscula) continue;
+            int e = x + fonte.letras[(unsigned char)LETRAS[i]].avanco; float v = d[x] + custo[(size_t)i * L + x];
+            if (e <= fim && v < d[e]) d[e] = v, veio[e] = {x, i};
+        }
+        for (int f : {fim, fim - 1}) if (d[f] < 1e8f) {
+            std::string k; float t = 0;
+            for (int x = f; veio[x].first >= 0; x = veio[x].first) k.insert(k.begin(), LETRAS[veio[x].second]), t += tem[veio[x].second];
+            float fora = coluna[ini] - coluna[std::max(0, ini - 14)] + coluna[std::min(L, f + 14)] - coluna[f];
+            if (k.size() < 3 || k.back() == ' ' || k.back() == '-' || t < 25) continue;
+            double v = 1 - (d[f] + .3 * fora) / t;
+            if (v > nota) nota = v, melhor = k;
+        }
+    }
+    return {melhor, nota};
+}
+
+// ------------------------------------------------------------------ janela do jogo: o retangulo 15 x 11 em que a imagem mexe
+void Visao::procurar_janela(const Quadro &q, double t) {
+    if (t - t_amostra < .4 && t >= t_amostra) return;
+    if (mw != q.w || mh != q.h) { mw = q.w; mh = q.h; amostras = 0; antes_cinza.clear(); mexeu.assign((size_t)mw * mh, 0); }
+    std::vector<uint8_t> g((size_t)mw * mh);
+    for (int y = 0; y < mh; y++) { const uint8_t *p = q.em(0, y); for (int x = 0; x < mw; x++, p += 4) g[(size_t)y * mw + x] = (uint8_t)((p[0] + 2 * p[1] + p[2]) / 4); }
+    if (!antes_cinza.empty()) {
+        size_t dif = 0;
+        for (size_t i = 0; i < g.size(); i += 7) dif += std::abs(g[i] - antes_cinza[i]) > 9;
+        if (dif * 7 > g.size() / 12 && dif * 7 < g.size() * .8) {       // parado, um quadro nao ensina nada
+            for (size_t i = 0; i < g.size(); i++) mexeu[i] += std::abs(g[i] - antes_cinza[i]) > 9;
+            amostras++;
+        }
+    }
+    antes_cinza.swap(g); t_amostra = t;
+    if (amostras < 12 || amostras % 6) return;
+    const int W = mw, H = mh, B = 3; const float cheio = .34f * amostras;
+    std::vector<float> A((size_t)W * H);
+    for (size_t i = 0; i < A.size(); i++) A[i] = std::min(1.f, mexeu[i] / cheio);
+    auto em = [&](int x, int y) { return A[(size_t)y * W + x]; };
+    // soma acumulada do contraste dentro/fora: por coluna para os lados, por linha para cima e baixo
+    std::vector<float> E((size_t)W * (H + 1), 0), D(E), C((size_t)(W + 1) * H, 0), F(C);
+    auto corta = [](float v) { v *= 1.5f; return v < -1 ? -1.f : v > 1 ? 1.f : v; };
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        float e = 0, d = 0, c = 0, f = 0;
+        for (int k = 0; k < B; k++) {
+            if (x + B <= W) e += em(x + k, y) - (x - 2 - k >= 0 ? em(x - 2 - k, y) : 0);
+            if (x >= B - 1) d += em(x - k, y) - (x + 2 + k < W ? em(x + 2 + k, y) : 0);
+            if (y + B <= H) c += em(x, y + k) - (y - 2 - k >= 0 ? em(x, y - 2 - k) : 0);
+            if (y >= B - 1) f += em(x, y - k) - (y + 2 + k < H ? em(x, y + 2 + k) : 0);
+        }
+        size_t i = (size_t)y * W + x, j = (size_t)y * (W + 1) + x;
+        E[i + W] = E[i] + corta(e / B); D[i + W] = D[i] + corta(d / B);
+        C[j + 1] = C[j] + corta(c / B); F[j + 1] = F[j] + corta(f / B);
+    }
+    auto picos = [](std::vector<float> v, int n) {
+        std::vector<int> r;
+        while (n-- > 0) {
+            int i = (int)(std::max_element(v.begin(), v.end()) - v.begin()); if (v[i] <= 0) break;
+            r.push_back(i); for (int k = std::max(0, i - 1); k < std::min((int)v.size(), i + 2); k++) v[k] = -1;
+        }
+        return r;
+    };
+    int m = H / 4; std::vector<float> pe(W, -1e9f), pd(W, -1e9f);
+    for (int y = 0; y + m <= H; y++) for (int x = 0; x < W; x++) {
+        size_t i = (size_t)y * W + x, j = i + (size_t)m * W;
+        pe[x] = std::max(pe[x], E[j] - E[i]); pd[x] = std::max(pd[x], D[j] - D[i]);
+    }
+    double melhor = .45; Ret achado;
+    auto es = picos(pe, 50), ds = picos(pd, 50);
+    for (int a : es) for (int b : ds) {
+        int w = b - a + 1; if (w < .28 * W) continue;
+        double ideal = w * 11. / 15; int h = (int)std::lround(ideal);
+        for (int hh = h - 1; hh <= h + 1; hh++) for (int y = 0; y + hh <= H; y++) {
+            float alto = (C[(size_t)y * (W + 1) + b + 1] - C[(size_t)y * (W + 1) + a]) / w;
+            if (alto < .2f) continue;
+            float baixo = (F[(size_t)(y + hh - 1) * (W + 1) + b + 1] - F[(size_t)(y + hh - 1) * (W + 1) + a]) / w;
+            float esq = (E[(size_t)(y + hh) * W + a] - E[(size_t)y * W + a]) / hh, dir = (D[(size_t)(y + hh) * W + b] - D[(size_t)y * W + b]) / hh;
+            double v = (alto + baixo + esq + dir) / 4 - .01 * std::abs(hh - ideal);
+            if (v > melhor && std::min({alto, baixo, esq, dir}) > .2) melhor = v, achado = {(double)a, (double)y, (double)w, (double)hh};
+        }
+    }
+    if (achado.w > 0) {
+        janela = achado;
+        relato += "janela " + std::to_string((int)achado.x) + " " + std::to_string((int)achado.y) + " " + std::to_string((int)achado.w) + " " + std::to_string((int)achado.h) + " nota " + std::to_string(melhor) + "\n";
+    }
+}
+
+// ------------------------------------------------------------------ minimapa
+double Visao::comparar(const Quadro &q, int mx, int my, double z, Como como, const Casa &c, int salto) const {
+    // 0: a figura e o mapa variam juntos; 1: nada a ver. So onde esta pessoa ja explorou
+    double sp[3] = {}, sm[3] = {}, pp = 0, mm = 0, pm = 0; int n = 0;
+    for (int j = salto / 2; j < MAPA_ALT; j += salto) for (int i = salto / 2; i < MAPA_LARG; i += salto) {
+        if (std::abs(i - CENTRO_X) < 5 && std::abs(j - CENTRO_Y) < 5) continue;                 // a marca de quem joga
+        const uint8_t *p = q.em(mx + i, my + j);
+        if (brilho(p) < 26) continue;
+        const uint8_t *m = mapa.bgr(c[0] + (int)std::floor((i - CENTRO_X) / z), c[1] + (int)std::floor((j - CENTRO_Y) / z), c[2], como == SUAVE);
+        // video comprimido guarda a cor com metade dos pontos, e ela sai ate um ponto do lugar; o brilho fica
+        auto soma = [&](int k, double a, double b) { sp[k] += a; sm[k] += b; pp += a * a; mm += b * b; pm += a * b; };
+        if (como == LUZ) soma(0, .114 * p[0] + .587 * p[1] + .299 * p[2], .114 * m[0] + .587 * m[1] + .299 * m[2]);
+        else for (int k = 0; k < 3; k++) soma(k, p[k], m[k]);
+        n++;
+    }
+    if (n < 40) return 1;
+    for (int k = 0; k < 3; k++) { pp -= sp[k] * sp[k] / n; mm -= sm[k] * sm[k] / n; pm -= sp[k] * sm[k] / n; }
+    const double canais = como == LUZ ? 1 : 3;
+    return mm < 130. * canais * n || pp < 33. * canais * n ? 1 : 1 - pm / std::sqrt(pp * mm);
+}
+
+bool Visao::procurar_mapa(const Quadro &q, double t) {
+    if (t - t_mapa < 3 && t >= t_mapa) return false;
+    t_mapa = t;
+    const int W = q.w, H = q.h;
+    // a moldura: uma linha escura antes (esquerda e alto) e uma clara depois (direita e baixo), sobre o painel cinza
+    std::vector<int> E((size_t)W * (H + 1), 0), D(E), C((size_t)(W + 1) * H, 0), B(C);
+    auto escura = [](int v, int fora) { return v > 6 && v < 46 && fora - v > 22; };
+    auto clara = [](int v, int fora) { return v > 84 && v < 160 && v - fora > 22; };
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        int v = brilho(q.em(x, y)); size_t i = (size_t)y * W + x, j = (size_t)y * (W + 1) + x;
+        E[i + W] = E[i] + (x > 0 && escura(v, brilho(q.em(x - 1, y)))); D[i + W] = D[i] + (x + 1 < W && clara(v, brilho(q.em(x + 1, y))));
+        C[j + 1] = C[j] + (y > 0 && escura(v, brilho(q.em(x, y - 1)))); B[j + 1] = B[j] + (y + 1 < H && clara(v, brilho(q.em(x, y + 1))));
+    }
+    struct Canto { double v; int x, y; }; std::vector<Canto> cs;
+    for (int y = 1; y + MAPA_ALT < H; y++) for (int x = 1; x + MAPA_LARG < W; x++) {
+        auto col = [&](const std::vector<int> &S, int c) { return (S[(size_t)(y + MAPA_ALT) * W + c] - S[(size_t)y * W + c]) / (double)MAPA_ALT; };
+        auto lin = [&](const std::vector<int> &S, int l) { return (S[(size_t)l * (W + 1) + x + MAPA_LARG] - S[(size_t)l * (W + 1) + x]) / (double)MAPA_LARG; };
+        double e = col(E, x - 1); if (e < .5) continue;
+        double d = col(D, x + MAPA_LARG); if (d < .5) continue;
+        double c = lin(C, y - 1), b = lin(B, y + MAPA_ALT); if (std::min(c, b) < .3) continue;
+        cs.push_back({e + d + c + b, x, y});
+    }
+    std::sort(cs.begin(), cs.end(), [](const Canto &a, const Canto &b) { return a.v > b.v; });
+    if (cs.size() > 4) cs.resize(4);
+    double melhor = PARECE; Casa onde{}; double z_ = 1; int mx = 0, my = 0;
+    std::set<int> andares; for (auto &t : mapa.totens) andares.insert(t[2]);
+    for (auto &c : cs) for (double z : {1., 2., 4., .5}) {
+        std::vector<std::pair<double, Casa>> bons;                                              // os melhores por alto, no mapa suavizado
+        for (int a : andares) for (int y = mapa.y0; y < mapa.y0 + mapa.h; y += 2) for (int x = mapa.x0; x < mapa.x0 + mapa.w; x += 2) if (mapa.cor(x, y, a)) {
+            double v = comparar(q, c.x, c.y, z, SUAVE, {x, y, a}, 7);
+            if (v < .85 && (bons.size() < 40 || v < bons.back().first)) {
+                bons.insert(std::upper_bound(bons.begin(), bons.end(), v, [](double v, auto &o) { return v < o.first; }), {v, {x, y, a}});
+                if (bons.size() > 40) bons.pop_back();
+            }
+        }
+        for (auto &o : bons) for (int ay = -1; ay <= 1; ay++) for (int ax = -1; ax <= 1; ax++) {
+            Casa p{o.second[0] + ax, o.second[1] + ay, o.second[2]};
+            if (double v = comparar(q, c.x, c.y, z, SUAVE, p, 3); v < melhor + .1) for (Como s : {COR, SUAVE}) {
+                v = comparar(q, c.x, c.y, z, s, p, 1);
+                if (v < melhor) melhor = v, onde = p, z_ = z, mx = c.x, my = c.y;
+            }
+        }
+    }
+    if (melhor >= PARECE) return false;
+    double luz = 2; const Casa meio = onde;
+    for (int ay = -2; ay <= 2; ay++) for (int ax = -2; ax <= 2; ax++) {
+        Casa p{meio[0] + ax, meio[1] + ay, meio[2]}; if (double v = comparar(q, mx, my, z_, LUZ, p, 1); v < luz) luz = v, onde = p;
+    }
+    canto_mapa = std::array<int, 2>{mx, my}; zoom = z_; lugar = onde; t_lugar = t; erros = 0;
+    relato += "minimapa " + std::to_string(mx) + " " + std::to_string(my) + " zoom " + std::to_string(z_) + " em " + std::to_string(onde[0]) + " " + std::to_string(onde[1]) + " diferenca " + std::to_string(melhor) + " pelo brilho " + std::to_string(luz) + "\n";
+    return true;
+}
+
+bool Visao::achar_lugar(const Quadro &q, double t) {
+    if (!canto_mapa || !lugar) return procurar_mapa(q, t);
+    double b = 1; Casa o = *lugar;
+    for (int r = 0; r <= 3 && b >= .02; r++) for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++) if (std::max(std::abs(dx), std::abs(dy)) == r) {
+        Casa p{(*lugar)[0] + dx, (*lugar)[1] + dy, (*lugar)[2]};
+        double v = comparar(q, (*canto_mapa)[0], (*canto_mapa)[1], zoom, LUZ, p, 2) + (r ? .003 : 0); if (v < b) b = v, o = p;
+    }
+    if (b > PERDE) {                       // outro zoom, outro andar ou longe: procura de novo
+        if (++erros > 8) { canto_mapa.reset(); lugar.reset(); }
+        return false;
+    }
+    erros = 0;
+    if (o != *lugar) { de = *lugar; t_moveu = t; }
+    lugar = o; t_lugar = t;
+    return true;
+}
+
+// ------------------------------------------------------------------ quem esta onde
+size_t distancia(const std::string &a, const std::string &b) {
+    std::vector<size_t> d(b.size() + 1); for (size_t j = 0; j < d.size(); j++) d[j] = j;
+    for (size_t i = 0; i < a.size(); i++) {
+        size_t canto = d[0]; d[0] = i + 1;
+        for (size_t j = 0; j < b.size(); j++) { size_t v = std::min({d[j + 1] + 1, d[j] + 1, canto + (a[i] != b[j])}); canto = d[j + 1]; d[j + 1] = v; }
+    }
+    return d.back();
+}
+
+// duas leituras do mesmo nome: poucas letras trocadas, ou uma cortada por algo na frente
+bool parecidos(const std::string &a, const std::string &b) {
+    const std::string &menor = a.size() < b.size() ? a : b, &maior = a.size() < b.size() ? b : a;
+    return distancia(a, b) <= std::max<size_t>(1, maior.size() * 2 / 5) || (menor.size() > 3 && maior.compare(0, menor.size(), menor) == 0);
+}
+
+static std::string mais_perto(const std::set<std::string> &v, const std::string &k) {
+    std::string r; size_t d = 99;
+    for (auto &n : v) if (size_t e = distancia(n, k); e < d && parecidos(n, k)) d = e, r = n;
+    return r;
+}
+
+std::string Visao::votar(const std::string &k, int minimo) {
+    if (k.empty()) return k;
+    if (auto n = mais_perto(sabidos, k); !n.empty()) return n;
+    int v = ++votos[k]; std::string igual = mais_perto(nomes, k);
+    if (igual == k) return k;
+    if (!igual.empty() && votos[igual] >= v) return igual;           // leitura torta de um nome ja conhecido
+    if (v < minimo) return igual;
+    if (!igual.empty()) { nomes.erase(igual); if (meu_nome == igual) meu_nome = k; }
+    nomes.insert(k); relato += "nome " + k + (igual.empty() ? "" : " no lugar de " + igual) + "\n";
+    return k;
+}
+
+void Visao::ler_gente(const Quadro &q, double t, Leitura &r) {
+    const double tw = janela->w / 15, th = janela->h / 11;
+    auto bs = barras(q);
+    // quanto a tela ainda deve ao passo: enquanto ela desliza, os bichos parados aparecem fora da casa
+    fx = fy = 0;
+    if (t - t_moveu < .6) {
+        double melhor = 0; int ddx = (*lugar)[0] - de[0], ddy = (*lugar)[1] - de[1];
+        for (int k = 0; k <= 20; k++) {
+            double f = k / 20., v = 0, gx = f * ((ddx > 0) - (ddx < 0)), gy = f * ((ddy > 0) - (ddy < 0));
+            for (auto &b : bs) if (!b.escudo) {
+                double x = resto((b.x + MEIO - janela->x) / tw - BICHO[0] - gx), y = resto((b.y - janela->y) / th - BICHO[1] - gy);
+                v += std::exp(-(x * x + y * y) / .005);
+            }
+            if (v > melhor + .3) melhor = v, fx = gx, fy = gy;
+        }
+    }
+    int lidos = 0;
+    auto nome_de = [&](const Barra &b) {
+        double melhor = .5; std::string n;
+        for (auto &k : sabidos) { double v = nota_nome(q, b, k) + .1; if (v > melhor) melhor = v, n = k; }
+        if (!n.empty()) return n;
+        for (auto &k : nomes) { double v = nota_nome(q, b, k); if (v > melhor) melhor = v, n = k; }
+        if (lidos < 2 && (n.empty() || t - lido_em[n] > (votos[n] < 12 ? .3 : 5))) {
+            lidos++; if (!n.empty()) lido_em[n] = t;
+            auto [k, v] = ler_nome(q, b); if (v > .55) n = votar(k, 3);
+        }
+        return n;
+    };
+    const int mx = (int)std::lround(janela->x + JOGADOR[0] * tw) - MEIO, my = (int)std::lround(janela->y + JOGADOR[1] * th);
+    auto minha = [&](const Barra &b) { return std::abs(b.x - mx) < 20 && std::abs(b.y - my) < 20; };
+    if (t - t_meu > (meu_nome.empty() ? .5 : 2.)) {  // o meu nome fica sempre no mesmo lugar, com ou sem barra
+        t_meu = t;
+        if (!meu_nome.empty()) {                     // sumiu do lugar por muito tempo: a janela do jogo mudou de tamanho
+            sem_nome = nota_nome(q, {mx + ajuste[0], my + ajuste[1], 100, '?', true, 0}, meu_nome) > .3 ? 0 : sem_nome + 1;
+            if (sem_nome > 9) { relato += "janela perdida\n"; recomecar(); return; }
+        }
+        if (meu_nome.empty()) {                      // o desenho da pessoa (roupa, montaria) empurra o nome alguns pontos para o lado
+            Barra eu{mx, my, 100, '?', true, 0}; double e = .6; bool achei = false;
+            for (auto &b : bs) if (minha(b) && b.escudo) eu.x = b.x, eu.y = b.y, achei = true;
+            // sem barra, o escudo sobe para junto do nome
+            if (!achei) for (int y = my - 9; y <= my + 13; y++) for (int x = mx + 11; x <= mx + 39; x++) if (double v = parece_escudo(q, x, y); v > e) e = v, eu.x = x - 25, eu.y = y - 1, achei = true;
+            double melhor = .42; std::string n; std::array<int, 2> a{};
+            for (int dy = -1; dy <= 2 && achei; dy++) for (int dx = -1; dx <= 1; dx++) {
+                Barra b = eu; b.x += dx; b.y += dy;
+                for (auto &k : sabidos) if (double v = nota_nome(q, b, k) + .1; v > melhor) melhor = v, n = k, a = {b.x - mx, b.y - my};
+                if (auto [k, v] = ler_nome(q, b); v > melhor) melhor = v, n = k, a = {b.x - mx, b.y - my};
+            }
+            if (!(n = votar(n, 4)).empty()) { meu_nome = n; ajuste = a; relato += "eu: " + n + " em " + std::to_string(a[0]) + " " + std::to_string(a[1]) + "\n"; }
+        }
+    }
+    if (auto n = mais_perto(sabidos, meu_nome); !n.empty()) meu_nome = n;
+    int vida = -1; for (auto &b : bs) if (minha(b)) vida = b.vida;
+    r.gente.push_back({meu_nome, *lugar, true, t - t_moveu < .35, vida});
+    for (auto &b : bs) if (b.escudo && !minha(b)) {
+        std::string n = nome_de(b); if (n.empty() || n == meu_nome) continue;
+        double x = (b.x + MEIO - janela->x) / tw - JOGADOR[0] + (*lugar)[0] - fx, y = (b.y - janela->y) / th - JOGADOR[1] + (*lugar)[1] - fy;
+        auto &v = vistos[n];
+        double dx = x - v.x, dy = y - v.y;
+        if (t - v.t > .5 || std::abs(dx) > 3 || std::abs(dy) > 3) v.dx = v.dy = 0;
+        else {
+            if (std::abs(dx) > .06) v.dx = dx > 0 ? 1 : -1; else if (std::abs(resto(x)) < .08) v.dx = 0;
+            if (std::abs(dy) > .06) v.dy = dy > 0 ? 1 : -1; else if (std::abs(resto(y)) < .08) v.dy = 0;
+        }
+        v.x = x; v.y = y; v.t = t;
+        // quem anda ja esta na casa para onde vai
+        auto casa = [](double c, int d) { return std::abs(resto(c)) < .12 || !d ? (int)std::lround(c) : d > 0 ? (int)std::ceil(c) : (int)std::floor(c); };
+        r.gente.push_back({n, {casa(x, v.dx), casa(y, v.dy), (*lugar)[2]}, false, std::abs(resto(x)) >= .12 || std::abs(resto(y)) >= .12, b.vida});
+    }
+}
+
+// ------------------------------------------------------------------ magic walls
+void Visao::ver_muros(const Quadro &q, double t) {
+    if (t - t_muros < .15 || t - t_moveu < .5) return;                   // com a tela deslizando a casa sai errada
+    t_muros = t;
+    const int P = MURO_LADO / 2, W = 17 * P, H = 13 * P;                 // amostras por casa; uma casa de sobra em volta
+    const double tw = janela->w / 15, th = janela->h / 11;
+    std::vector<float> cor[2]; for (auto &c : cor) c.assign((size_t)W * H, 0);
+    for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) {
+        int s[3] = {0, 0, 0}, n = 0;
+        for (int b = 0; b < 3; b++) for (int a = 0; a < 3; a++) {
+            int x = (int)(janela->x + ((i + (a + .5) / 3) / P - 1) * tw), y = (int)(janela->y + ((j + (b + .5) / 3) / P - 1) * th);
+            if (x < janela->x || y < janela->y || x >= janela->x + janela->w || y >= janela->y + janela->h) continue;
+            const uint8_t *p = q.em(x, y); for (int k = 0; k < 3; k++) s[k] += p[k]; n++;
+        }
+        if (n) cor[0][(size_t)j * W + i] = std::max(0.f, (float)(std::min(s[1], s[2]) - s[0]) / n), cor[1][(size_t)j * W + i] = std::max(0.f, (float)(s[0] - s[2]) / n);
+    }
+    const int N = MURO_LADO * MURO_LADO;
+    for (int y = 0; y < 11; y++) for (int x = 0; x < 15; x++) {
+        Casa c{(*lugar)[0] + x - 7, (*lugar)[1] + y - 5, (*lugar)[2]};
+        if (mapa.segura(c)) continue;
+        double nota = 0;
+        for (int k = 0; k < 2; k++) {
+            double sa = 0, aa = 0; const float *o = &cor[k][(size_t)y * P * W + x * P];     // do canto de cima: a casa do noroeste
+            for (int j = 0; j < MURO_LADO; j++) for (int i = 0; i < MURO_LADO; i++) { double v = o[j * W + i]; sa += v; aa += v * v; }
+            aa -= sa * sa / N; if (aa < N * 150.) continue;
+            for (int f = 0; f < 9; f++) {
+                const char *m = MUROS[k * 9 + f]; double sb = 0, bb = 0, ab = 0;
+                for (int j = 0; j < MURO_LADO; j++) for (int i = 0; i < MURO_LADO; i++) { double v = m[j * MURO_LADO + i] - '0'; sb += v; bb += v * v; ab += v * o[j * W + i]; }
+                bb -= sb * sb / N; ab -= sa * sb / N; nota = std::max(nota, ab / std::sqrt(aa * bb));
+            }
+        }
+        auto &antes = sem_muro[c]; auto v = muros.find(c);
+        // de verdade da .72 a .97; os efeitos da luta chegam a .71 por um instante
+        if (nota > (v == muros.end() || v->second.vezes < 2 ? .74 : .55)) {
+            if (v == muros.end()) v = muros.insert({c, {t - antes < 1 ? t : -1, t, 0}}).first;       // vi a casa vazia ha pouco: nasceu agora
+            v->second.visto = v->second.falta = v->second.olhei = t; v->second.vezes++;
+        } else if (v != muros.end()) {                                    // some so depois de 1,2 s seguidos sem ela, com a casa na tela
+            auto &m = v->second; if (t - m.olhei > .6) m.falta = t;
+            m.olhei = t; if (t - m.falta > 1.2) muros.erase(v), antes = t;
+        } else antes = t;
+    }
+    for (auto i = muros.begin(); i != muros.end();) i = t - i->second.visto > 24 ? muros.erase(i) : std::next(i);
+}
+
+// ------------------------------------------------------------------ a onda: as casas do cone ficam rosa no mesmo quadro
+void Visao::ver_onda(const Quadro &q, double t, Leitura &r) {
+    static const std::set<Casa> nada;
+    const double tw = janela->w / 15, th = janela->h / 11;
+    Rosa a; a.t = t;
+    for (int j = -5; j <= 5; j++) for (int i = -7; i <= 7; i++) {
+        double cx = janela->x + (i + 7.5 + fx) * tw, cy = janela->y + (j + 5.5 + fy) * th;
+        int x0 = (int)(cx - .38 * tw), x1 = (int)(cx + .38 * tw), y0 = (int)(cy - .38 * th), y1 = (int)(cy + .38 * th);
+        if (x0 < janela->x || y0 < janela->y || x1 > janela->x + janela->w || y1 > janela->y + janela->h) continue;
+        float s = 0; int n = 0;
+        for (int y = y0; y < y1; y += 2) for (int x = x0; x < x1; x += 2, n++) {
+            const uint8_t *p = q.em(x, y); int v = std::min(p[0], p[2]) - p[1];
+            if (v > 10 && p[2] > 60 && std::abs(p[2] - p[0]) < 90) s += std::min(v, 60);
+        }
+        a.v[{(*lugar)[0] + i, (*lugar)[1] + j, (*lugar)[2]}] = s / std::max(1, n);
+    }
+    const Rosa *ref = nullptr;                       // ~0,1 s antes: o cone acende inteiro de uma vez
+    for (auto &o : rosas) if (t - o.t >= .08 && t - o.t < .3) ref = &o;
+    if (ref && t - t_onda > 2) {
+        double melhor = .45; Onda o{t, -1, 0};
+        for (int l = 0; l < 4; l++) {
+            int dentro = 0, acesas = 0, fora = 0, sobra = 0;
+            for (auto &[c, v] : a.v) {
+                auto k = ref->v.find(c); if (k == ref->v.end()) continue;
+                bool acendeu = v - k->second > .8f && v > 1.f;
+                if (mapa.pega(c, l, nada)) dentro++, acesas += acendeu; else fora++, sobra += acendeu;
+            }
+            if (acesas < 5) continue;
+            double v = (double)acesas / dentro - 1.5 * sobra / std::max(1, fora);
+            if (v > melhor) melhor = v, o.lado = l, o.casas = acesas;
+        }
+        if (o.lado >= 0) r.onda = o, t_onda = t;
+    }
+    rosas.push_back(std::move(a));
+    while (rosas.size() > 12) rosas.pop_front();
+}
+
+void Visao::recomecar() {
+    janela.reset(); canto_mapa.reset(); lugar.reset(); antes_cinza.clear(); mexeu.assign(mexeu.size(), 0); amostras = 0;
+    rosas.clear(); muros.clear(); sem_muro.clear(); vistos.clear(); erros = sem_nome = 0; meu_nome.clear();
+}
+
+Leitura Visao::ler(const Quadro &q, double t) {
+    Leitura r; r.t = t;
+    if (q.w != lw || q.h != lh) { if (lw) recomecar(); lw = q.w; lh = q.h; }
+    if (!janela) { estado = "procurando a janela do jogo"; procurar_janela(q, t); }
+    r.janela = janela.has_value();
+    if (!janela) return r;
+    r.minimapa = achar_lugar(q, t);
+    if (!lugar || t - t_lugar > 1) { estado = "procurando o minimapa"; return r; }
+    r.eu = *lugar;
+    ler_gente(q, t, r);
+    if (!janela) return Leitura{};
+    ver_onda(q, t, r);
+    ver_muros(q, t);
+    for (auto &[c, m] : muros) if (m.vezes > 1) r.muros.push_back({c, m.nasceu, m.visto});
+    estado = "lendo";
+    return r;
+}

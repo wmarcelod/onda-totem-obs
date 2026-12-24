@@ -1,0 +1,43 @@
+// Mede a leitura em um video, sem o OBS: uma linha JSON por quadro.
+// ffmpeg -i VIDEO -vf fps=20 -f rawvideo -pix_fmt bgra - | testar LARGURA ALTURA 20 [INICIO]
+#include "onda.h"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fcntl.h>
+#include <io.h>
+
+int main(int argc, char **argv) {
+    if (argc < 4) return 1;
+    int w = atoi(argv[1]), h = atoi(argv[2]); double fps = atof(argv[3]), t0 = argc > 4 ? atof(argv[4]) : 0;
+    _setmode(0, _O_BINARY);
+    std::vector<uint8_t> b((size_t)w * h * 4); Visao v; Painel painel; long n = 0; double gasto = 0, pior = 0;
+    for (; fread(b.data(), 1, b.size(), stdin) == b.size(); n++) {
+        auto a = std::chrono::steady_clock::now();
+        double t = t0 + n / fps; Leitura r = v.ler({b.data(), w, h, w * 4}, t); painel.somar(r, v.mapa);
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); gasto += ms;
+        if (r.eu) pior = std::max(pior, ms);
+        if (!v.relato.empty()) { fprintf(stderr, "%.2f %s", t, v.relato.c_str()); v.relato.clear(); }
+        printf("{\"t\":%.3f", t);
+        if (r.eu) printf(",\"eu\":[%d,%d,%d]", (*r.eu)[0], (*r.eu)[1], (*r.eu)[2]);
+        if (!r.gente.empty()) {
+            printf(",\"g\":["); bool k = false;
+            for (auto &p : r.gente) { printf("%s[\"%s\",%d,%d,%d,%d]", k ? "," : "", p.nome.c_str(), p.casa[0], p.casa[1], (int)p.andando, p.vida); k = true; }
+            printf("]");
+        }
+        if (!r.muros.empty()) {
+            printf(",\"m\":["); bool k = false;
+            for (auto &m : r.muros) { printf("%s[%d,%d,%d]", k ? "," : "", m.casa[0], m.casa[1], m.casa[2]); k = true; }
+            printf("]");
+        }
+        if (r.onda) printf(",\"onda\":[%d,%d]", r.onda->lado, r.onda->casas);
+        if (auto o = painel.proxima(t)) {
+            printf(",\"prox\":[%.3f,%d],\"h\":{", o->t, o->lado); bool k = false;
+            for (auto &p : painel.gente) if (p.visto == t) { printf("%s\"%s\":%d", k ? "," : "", p.nome.c_str(), painel.lados(p.casa, v.mapa, *o)); k = true; }
+            printf("}");
+        }
+        printf("}\n");
+    }
+    if (auto o = painel.proxima(t0 + n / fps)) fprintf(stderr, "%s\n", painel.corpo(t0 + n / fps, v.mapa, 0, 5, "teste").c_str());
+    fprintf(stderr, "%ld quadros, %.1f ms por quadro, pior %.0f ms; estado: %s\n", n, gasto / (n ? n : 1), pior, v.estado.c_str());
+}
