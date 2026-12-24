@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <winhttp.h>
+#include <sapi.h>
 #include <atomic>
 #include <condition_variable>
 #include <cstring>
@@ -11,6 +12,7 @@
 #include <set>
 #include <thread>
 #include "obs_min.h"
+#include "avisos.h"
 #include "onda.h"
 
 static const char *SITE = "https://totem.marcelod.com.br/publish";
@@ -74,13 +76,38 @@ struct Correio {
     }
 };
 
+// ------------------------------------------------------------------ voz: a do Windows, na saida de som padrao deste computador
+struct AvisoDito { const char *chave, *opcao; const wchar_t *fala; };
+static const AvisoDito DITOS[AVISOS] = {{"sem_amuleto", "Avisar quando acabar o amuleto", L"Acabou o amuleto"}, {"sem_anel", "Avisar quando acabar o anel", L"Acabou o anel"},
+                                        {"sem_boost", "Avisar quando estiver sem boost de XP", L"Sem boost de X P"}};
+struct Voz {
+    std::mutex tranca; std::condition_variable chegou; std::deque<std::wstring> fila; bool sair = false; std::thread quem{[this] { falar(); }};
+    ~Voz() { { std::lock_guard l(tranca); sair = true; } chegou.notify_all(); quem.join(); }
+    void diga(const wchar_t *f) { { std::lock_guard l(tranca); if (fila.size() < 4) fila.push_back(f); } chegou.notify_all(); }
+    void falar() {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED); ISpVoice *v = nullptr;
+        for (std::unique_lock l(tranca);;) {
+            chegou.wait(l, [&] { return sair || !fila.empty(); }); if (sair) break;
+            std::wstring f = L"<lang langid=\"416\">" + fila.front() + L"</lang>"; fila.pop_front(); l.unlock();      // em portugues, se houver essa voz
+            HRESULT e = v ? S_OK : CoCreateInstance(__uuidof(SpVoice), nullptr, CLSCTX_ALL, __uuidof(ISpVoice), (void **)&v);
+            if (SUCCEEDED(e)) e = v->Speak(f.c_str(), SPF_ASYNC | SPF_IS_XML, nullptr);
+            if (FAILED(e)) blog(LOG_AVISO, "[onda-totem] a voz do Windows falhou: %08lx", (unsigned long)e);
+            else while (v->WaitUntilDone(100) == S_FALSE && !sair) ;
+            l.lock();
+        }
+        if (v) v->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr), v->Release();
+        CoUninitialize();
+    }
+};
+
 // ------------------------------------------------------------------ o filtro
 struct Filtro {
     obs_source_t *fonte;
     gs_texrender_t *desenho = nullptr; gs_stagesurf_t *copia = nullptr; uint32_t w = 0, h = 0; bool esperando = false; uint64_t ultimo = 0, t_copia = 0;
     std::mutex tranca; std::condition_variable chegou; std::vector<uint8_t> novo; int nw = 0, nh = 0; double nt = 0; bool tem = false; std::atomic<bool> sair{false};
-    std::vector<RECT> partes;                        // depois de achadas, so a janela do jogo e o minimapa sao copiados
-    std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_site, codigo, endereco;
+    std::vector<RECT> partes;                        // depois de achadas, so a janela do jogo, o minimapa e o que os avisos olham sao copiados
+    bool quer_tudo = false, veio_tudo = false; std::atomic<bool> diz[AVISOS]; Voz voz;
+    std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_avisos, estado_site, codigo, endereco;
     Mapa mapa; std::thread leitor, carteiro;
 
     explicit Filtro(obs_source_t *f) : fonte(f), leitor([this] { ler(); }), carteiro([this] { entregar(); }) {}
@@ -114,34 +141,36 @@ struct Filtro {
     void pegar() {
         std::unique_lock l(tranca, std::try_to_lock); if (!l) return;     // a leitura esta trocando de quadro: fica para o proximo
         uint8_t *p; uint32_t passo; if (!gs_stagesurface_map(copia, &p, &passo)) return;
-        size_t cabe = (size_t)w * h * 4; bool tudo = partes.empty() || novo.size() != cabe || nw != (int)w; if (novo.size() != cabe) novo.resize(cabe);
+        size_t cabe = (size_t)w * h * 4; bool tudo = quer_tudo || partes.empty() || novo.size() != cabe || nw != (int)w; if (novo.size() != cabe) novo.resize(cabe);
         std::vector<RECT> v = tudo ? std::vector<RECT>{{0, 0, (LONG)w, (LONG)h}} : partes;
         for (auto &r : v) for (LONG y = r.top; y < r.bottom; y++) memcpy(&novo[((size_t)y * w + r.left) * 4], p + (size_t)y * passo + r.left * 4, (size_t)(r.right - r.left) * 4);
-        gs_stagesurface_unmap(copia); nw = w; nh = h; nt = t_copia / 1e9; tem = true; l.unlock(); chegou.notify_one();
+        gs_stagesurface_unmap(copia); nw = w; nh = h; nt = t_copia / 1e9; veio_tudo = tudo; tem = true; l.unlock(); chegou.notify_one();
     }
 
     void ler() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        Visao visao; Painel painel; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito;
+        Visao visao; Painel painel; Avisos avisos; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito;
         while (true) {
-            int lw, lh; double t;
+            int lw, lh; double t; bool inteiro; const bool avisar = diz[SEM_O_AMULETO] || diz[SEM_O_ANEL] || diz[SEM_O_BOOST];
             {
-                std::unique_lock l(tranca); partes = onde; chegou.wait(l, [&] { return tem || sair; }); if (sair) return;
-                meu.swap(novo); lw = nw; lh = nh; t = nt; tem = false;
+                std::unique_lock l(tranca); partes = onde; quer_tudo = avisar && avisos.quer_inteiro(agora()); chegou.wait(l, [&] { return tem || sair; }); if (sair) return;
+                meu.swap(novo); lw = nw; lh = nh; t = nt; inteiro = veio_tudo; tem = false;
             }
             { std::lock_guard l(t_foto); visao.sabidos = nomes; }
-            Leitura r = visao.ler({meu.data(), lw, lh, lw * 4}, t); painel.somar(r, visao.mapa); visao.relato.clear();
+            const Quadro q{meu.data(), lw, lh, lw * 4}; Leitura r = visao.ler(q, t); painel.somar(r, visao.mapa); visao.relato.clear();
             if (r.onda) blog(LOG_NORMAL, "[onda-totem] onda vista: lado %d, %d casas, %.2f s", r.onda->lado, r.onda->casas, std::fmod(r.onda->t - r.onda->lado * 6, 24));
+            if (avisar) for (Aviso a : avisos.ver(q, t, inteiro, r.bichos > 1)) if (diz[a]) voz.diga(DITOS[a].fala), blog(LOG_NORMAL, "[onda-totem] aviso: %s", DITOS[a].chave);
 
             onde.clear();
             if (visao.janela && visao.canto_mapa) {
                 auto &j = *visao.janela; LONG mx = (*visao.canto_mapa)[0], my = (*visao.canto_mapa)[1];
                 onde = {{(LONG)j.x, (LONG)j.y, (LONG)std::min<double>(lw, j.x + j.w + 1), (LONG)std::min<double>(lh, j.y + j.h + 1)}, {mx, my, std::min<LONG>(lw, mx + 110), std::min<LONG>(lh, my + 112)}};
+                if (avisar) for (auto &[x, y, l, a] : avisos.areas()) onde.push_back({std::max(0, x), std::max(0, y), std::min(lw, x + l), std::min(lh, y + a)});
             }
             std::string e = visao.estado != "lendo" ? visao.estado : !painel.perto(visao.mapa) ? "sem totem por perto"
                 : !painel.proxima(t) ? "lendo; falta ver duas ondas do totem na tela" : "lendo a onda e " + std::to_string(painel.gente.size()) + " da party";
             if (e != dito) blog(LOG_NORMAL, "[onda-totem] %s", (dito = e).c_str());
-            std::lock_guard l(t_foto); estado_leitura = e; if (r.eu) foto = painel;
+            std::lock_guard l(t_foto); estado_leitura = e; estado_avisos = avisar ? avisos.estado() : "desligados"; if (r.eu) foto = painel;
         }
     }
 
@@ -174,13 +203,15 @@ struct Filtro {
         }
         fim(cod);
     }
-    std::string estado() { std::lock_guard l(t_foto); return "Imagem: " + estado_leitura + "\nSite: " + estado_site; }
+    std::string estado() { std::lock_guard l(t_foto); return "Imagem: " + estado_leitura + "\nAvisos: " + estado_avisos + "\nSite: " + estado_site; }
 };
 
 static void configurar(void *d, obs_data_t *s) {
     auto f = (Filtro *)d; std::string c = obs_data_get_string(s, "codigo"), limpo; for (char k : c) if (k > 32 && k < 127) limpo += k;
+    for (int i = 0; i < AVISOS; i++) f->diz[i] = obs_data_get_bool(s, DITOS[i].chave);
     std::lock_guard l(f->t_foto); f->codigo = limpo; f->endereco = obs_data_get_string(s, "endereco");
 }
+static bool ouvir(obs_properties_t *, obs_property_t *, void *d) { ((Filtro *)d)->voz.diga(L"Os avisos saem assim"); return false; }
 static bool atualizar(obs_properties_t *p, obs_property_t *, void *d) { obs_property_set_description(obs_properties_get(p, "estado"), ((Filtro *)d)->estado().c_str()); return true; }
 
 extern "C" __declspec(dllexport) void obs_module_set_pointer(obs_module_t *) {}
@@ -194,10 +225,12 @@ extern "C" __declspec(dllexport) bool obs_module_load() {
     i.create = [](obs_data_t *s, obs_source_t *f) -> void * { auto n = new Filtro(f); configurar(n, s); return n; };
     i.destroy = [](void *d) { delete (Filtro *)d; };
     i.update = configurar;
-    i.get_defaults = [](obs_data_t *s) { obs_data_set_default_string(s, "endereco", SITE); };
+    i.get_defaults = [](obs_data_t *s) { obs_data_set_default_string(s, "endereco", SITE); for (auto &a : DITOS) obs_data_set_default_bool(s, a.chave, true); };
     i.get_properties = [](void *d) {
         auto p = obs_properties_create();
         obs_properties_add_text(p, "codigo", "Código", TEXTO_SENHA);
+        for (auto &a : DITOS) obs_properties_add_bool(p, a.chave, a.opcao);
+        obs_properties_add_button(p, "ouvir", "Ouvir a voz dos avisos", ouvir);
         obs_properties_add_text(p, "estado", d ? ((Filtro *)d)->estado().c_str() : "", TEXTO_AVISO);
         obs_properties_add_button(p, "atualizar", "Atualizar o estado", atualizar);
         return p;

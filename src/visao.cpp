@@ -483,7 +483,7 @@ void Visao::ler_gente(const Quadro &q, double t, Leitura &r) {
     const double tw = janela->w / 15, th = janela->h / 11;
     auto bs = barras(q);
     // quanto a tela ainda deve ao passo: enquanto ela desliza, os bichos parados aparecem fora da casa
-    fx = fy = 0;
+    fx = fy = 0; ancora = false; for (auto &b : bs) r.bichos += !b.escudo;
     if (t - t_moveu < .6) {
         double melhor = 0; int ddx = (*lugar)[0] - de[0], ddy = (*lugar)[1] - de[1];
         for (int k = 0; k <= 20; k++) {
@@ -495,6 +495,19 @@ void Visao::ler_gente(const Quadro &q, double t, Leitura &r) {
             if (v > melhor + .3) melhor = v, fx = gx, fy = gy;
         }
     }
+    // o nome do totem e melhor que essa conta, que as vezes erra uma casa inteira: a casa dele se sabe
+    for (auto &T : mapa.totens) {
+        const int dx = T[0] - (*lugar)[0], dy = T[1] - (*lugar)[1];
+        if (T[2] != (*lugar)[2] || std::abs(dx) > 8 || std::abs(dy) > 6) continue;
+        double melhor = .5;
+        for (auto &b : bs) if (!b.escudo) {
+            double x = (b.x + MEIO - janela->x) / tw - BICHO[0] - dx, y = (b.y - janela->y) / th - BICHO[1] - dy;
+            if (std::abs(x) > 1.6 || std::abs(y) > 1.6) continue;
+            if (double v = nota_nome(q, b, "Radicular Totem"); v > melhor) melhor = v, ancora = true, fx = std::abs(x) < .07 ? 0 : x, fy = std::abs(y) < .07 ? 0 : y;
+        }
+        if (ancora) break;
+    }
+    r.bichos -= ancora;
     int lidos = 0;
     auto nome_de = [&](const Barra &b) {
         double melhor = .5; std::string n;
@@ -551,15 +564,16 @@ void Visao::ler_gente(const Quadro &q, double t, Leitura &r) {
 
 // ------------------------------------------------------------------ magic walls
 void Visao::ver_muros(const Quadro &q, double t) {
-    if (t - t_muros < .15 || t - t_moveu < .5) return;                   // com a tela deslizando a casa sai errada
+    if (t - t_muros < .1 || (!ancora && t - t_moveu < .5)) return;       // andando e sem o totem na tela, uma casa se confunde com a do lado
     t_muros = t;
+    const double ox = ancora ? fx : 0, oy = ancora ? fy : 0;
     const int P = MURO_LADO / 2, W = 17 * P, H = 13 * P;                 // amostras por casa; uma casa de sobra em volta
     const double tw = janela->w / 15, th = janela->h / 11;
     std::vector<float> cor[2]; for (auto &c : cor) c.assign((size_t)W * H, 0);
     for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) {
         int s[3] = {0, 0, 0}, n = 0;
         for (int b = 0; b < 3; b++) for (int a = 0; a < 3; a++) {
-            int x = (int)(janela->x + ((i + (a + .5) / 3) / P - 1) * tw), y = (int)(janela->y + ((j + (b + .5) / 3) / P - 1) * th);
+            int x = (int)(janela->x + ((i + (a + .5) / 3) / P - 1 + ox) * tw), y = (int)(janela->y + ((j + (b + .5) / 3) / P - 1 + oy) * th);
             if (x < janela->x || y < janela->y || x >= janela->x + janela->w || y >= janela->y + janela->h) continue;
             const uint8_t *p = q.em(x, y); for (int k = 0; k < 3; k++) s[k] += p[k]; n++;
         }
@@ -584,7 +598,9 @@ void Visao::ver_muros(const Quadro &q, double t) {
         // de verdade da .72 a .97; os efeitos da luta chegam a .71 por um instante
         if (nota > (v == muros.end() || v->second.vezes < 2 ? .74 : .55)) {
             if (v == muros.end()) v = muros.insert({c, {t - antes < 1 ? t : -1, t, 0}}).first;       // vi a casa vazia ha pouco: nasceu agora
-            v->second.visto = v->second.falta = v->second.olhei = t; v->second.vezes++;
+            auto &m = v->second; m.visto = m.falta = m.olhei = t;
+            if (t - m.nasceu > 24) m.nasceu = -1;                         // outra no lugar da que acabou
+            m.vezes += nota > .85 ? 2 : 1;                                // bem nitida: uma vez basta
         } else if (v != muros.end()) {                                    // some so depois de 1,2 s seguidos sem ela, com a casa na tela
             auto &m = v->second; if (t - m.olhei > .6) m.falta = t;
             m.olhei = t; if (t - m.falta > 1.2) muros.erase(v), antes = t;
@@ -642,7 +658,10 @@ Leitura Visao::ler(const Quadro &q, double t) {
     r.janela = janela.has_value();
     if (!janela) return r;
     r.minimapa = achar_lugar(q, t);
-    if (!lugar || t - t_lugar > 1) { estado = "procurando o minimapa"; return r; }
+    if (!lugar || t - t_lugar > 1) {                 // outra hunt: aqui so os avisos servem, e eles perguntam se ha luta
+        if (t - t_bichos > .5) { t_bichos = t; bichos = 0; for (auto &b : barras(q)) bichos += !b.escudo; }
+        r.bichos = bichos; estado = "procurando o minimapa"; return r;
+    }
     r.eu = *lugar;
     ler_gente(q, t, r);
     if (!janela) return Leitura{};

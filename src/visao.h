@@ -25,6 +25,7 @@ struct Leitura {
     bool janela = false, minimapa = false;
     std::optional<Casa> eu;
     std::vector<Pessoa> gente;       // eu primeiro
+    int bichos = 0;                  // barras de vida de quem nao e da party, fora os totens
     std::vector<Muro> muros;         // magic walls de pe
     std::optional<Onda> onda;        // so no quadro em que ela aparece
 };
@@ -95,7 +96,8 @@ public:
     std::vector<uint8_t> antes_cinza; std::vector<uint16_t> mexeu; int mw = 0, mh = 0, amostras = 0; double t_amostra = -1e9;
     // lugar
     bool suave = false; double zoom = 1, t_mapa = -1e9, t_lugar = -1e9, t_moveu = -1e9, t_andar = -1e9, t_mal = -1e9; std::optional<Casa> lugar; int erros = 0; Casa de{};
-    double fx = 0, fy = 0;                           // quanto a tela ainda deve ao passo, em casas
+    int bichos = 0; double t_bichos = -1e9;
+    double fx = 0, fy = 0; bool ancora = false;      // quanto a tela ainda deve ao passo, em casas; ancora: medido pelo nome do totem
     // nomes
     std::map<std::string, int> votos; std::map<std::string, double> lido_em; double t_meu = -1e9; std::array<int, 2> ajuste{}; int sem_nome = 0, lw = 0, lh = 0;
     struct Visto { double x = 0, y = 0, t = -1e9; int dx = 0, dy = 0; }; std::map<std::string, Visto> vistos;

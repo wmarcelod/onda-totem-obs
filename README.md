@@ -35,6 +35,16 @@ Em **Atualizar o estado**, dentro do filtro, aparece o que ele está lendo:
 | `o site recusou o código` | código colado errado |
 | `este código já está em uso em outro lugar` | outra pessoa, ou outro OBS seu, está com o mesmo código |
 
+## Avisos por voz
+
+No meio da luta, a voz do Windows avisa quando acaba o amuleto, quando acaba o anel e quando você está sem boost de XP. Cada aviso tem uma
+opção no filtro, e o botão **Ouvir a voz dos avisos** toca um exemplo.
+
+- Funcionam em qualquer hunt, com totem ou sem, e sem código. Nada disso sai do seu computador.
+- Para o amuleto e o anel, o inventário precisa estar visível na imagem. Para o boost, o botão **XP Boost** (na janela Skills ou na barra de XP).
+- O amuleto e o anel só contam se estavam no lugar antes: quem joga sem eles não ouve nada. O aviso sai 3 segundos depois de o espaço ficar vazio.
+- O som sai na saída padrão do Windows. Se a sua transmissão captura o áudio do computador, quem assiste também ouve.
+
 ## O que é enviado
 
 Com um totem por perto: a hora da próxima onda, os **nomes das pessoas da sua party** que aparecem na tela,
@@ -56,7 +66,7 @@ Medido com vídeos de uma hunt, com dois OBS lendo ao mesmo tempo telas de duas 
 
 "Sem resposta" é, na maioria, quem não estava naquela tela: quanto mais gente da party usa, menos sobra. Parte dos vídeos também serviu para
 ajustar a leitura, então espere um pouco menos que isso. A versão 1.0.0 já foi usada com o jogo aberto, por duas pessoas; a troca de
-andar da 1.0.1 foi testada em vídeos gravados. Ainda falta testar em outras resoluções e com outro zoom do minimapa. Não confie só nele.
+andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. Ainda falta testar em outras resoluções e com outro zoom do minimapa. Não confie só nele.
 
 ## Compilar
 
@@ -73,7 +83,8 @@ A DLL sai em `build\obj\onda-totem.dll`.
 | `src/plugin.cpp` | o filtro do OBS e o envio para o site |
 | `src/visao.cpp` | lê um quadro: minimapa, nomes, escudos da party, magic walls e a onda |
 | `src/onda.cpp` | junta as leituras: hora da próxima onda e quem ela pega |
-| `src/mapa.h`, `src/muro.h` | o mapa em volta dos totens e as fases da magic wall |
+| `src/avisos.cpp` | os avisos de amuleto, anel e boost de XP |
+| `src/mapa.h`, `src/muro.h`, `src/avisos_modelos.h` | o mapa em volta dos totens, as fases da magic wall e os pedaços da tela que os avisos procuram |
 | `src/testar.cpp` | mede a leitura em um vídeo, sem o OBS |
 
 ## Licença
