@@ -33,6 +33,7 @@ struct Leitura {
 class Mapa {
 public:
     Mapa();
+    bool tem_totem(int z) const { for (auto &t : totens) if (t[2] == z) return true; return false; }
     int cor(int x, int y, int z) const {             // indice da cor, 0 = nada
         auto a = andares.find(z);
         return a == andares.end() || x < x0 || y < y0 || x >= x0 + w || y >= y0 + h ? 0 : a->second[(size_t)(y - y0) * w + x - x0];
@@ -83,6 +84,7 @@ public:
     bool achar_lugar(const Quadro &q, double t);
     enum Como { COR, SUAVE, LUZ };
     double comparar(const Quadro &q, int mx, int my, double z, Como como, const Casa &c, int salto) const;
+    bool outro_andar(const Quadro &q, double t, const Casa &daqui);
     std::string votar(const std::string &nome, int minimo);
     void ler_gente(const Quadro &q, double t, Leitura &r);
     void ver_muros(const Quadro &q, double t);
@@ -92,7 +94,7 @@ public:
     // procura da janela
     std::vector<uint8_t> antes_cinza; std::vector<uint16_t> mexeu; int mw = 0, mh = 0, amostras = 0; double t_amostra = -1e9;
     // lugar
-    bool suave = false; double zoom = 1, t_mapa = -1e9, t_lugar = -1e9, t_moveu = -1e9; std::optional<Casa> lugar; int erros = 0; Casa de{};
+    bool suave = false; double zoom = 1, t_mapa = -1e9, t_lugar = -1e9, t_moveu = -1e9, t_andar = -1e9, t_mal = -1e9; std::optional<Casa> lugar; int erros = 0; Casa de{};
     double fx = 0, fy = 0;                           // quanto a tela ainda deve ao passo, em casas
     // nomes
     std::map<std::string, int> votos; std::map<std::string, double> lido_em; double t_meu = -1e9; std::array<int, 2> ajuste{}; int sem_nome = 0, lw = 0, lh = 0;

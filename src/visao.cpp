@@ -14,6 +14,8 @@ static const int LINHAS = 13, BASE = 10;             // linhas de uma letra; a b
 static const int BARRA = 31, MEIO = 15, SOBE = 3;    // a barra de vida: 31 x 4; a base do nome fica 3 linhas acima dela
 static const double JOGADOR[2] = {7.27, 4.73}, BICHO[2] = {7.52, 4.92};      // a barra de quem esta na casa do meio, em casas
 static const double PERDE = .62;                      // o mesmo, pelo brilho, para quem ja foi achado
+static const double MAL = .52;                        // acima disto por MAL_S segundos, o lugar nao e mais este
+static const double MAL_S = 2;
 static const double PARECE = .4;                     // o quanto o minimapa pode diferir do mapa (1 - correlacao)
 static const int MAPA_LARG = 106, MAPA_ALT = 109, CENTRO_X = 53, CENTRO_Y = 54;
 
@@ -373,11 +375,12 @@ bool Visao::procurar_mapa(const Quadro &q, double t) {
     std::sort(cs.begin(), cs.end(), [](const Canto &a, const Canto &b) { return a.v > b.v; });
     if (cs.size() > 4) cs.resize(4);
     double melhor = PARECE; Casa onde{}; double z_ = 1; int mx = 0, my = 0;
-    std::set<int> andares; for (auto &t : mapa.totens) andares.insert(t[2]);
+    // Todos os andares do mapa: no que nao tem totem a onda nao pega, e e preciso saber que a pessoa esta la. Ele e uma sala
+    // so, com quase tudo preto em volta: com pontos espacados nao sobraria nenhum em cima dela.
     for (auto &c : cs) for (double z : {1., 2., 4., .5}) {
         std::vector<std::pair<double, Casa>> bons;                                              // os melhores por alto, no mapa suavizado
-        for (int a : andares) for (int y = mapa.y0; y < mapa.y0 + mapa.h; y += 2) for (int x = mapa.x0; x < mapa.x0 + mapa.w; x += 2) if (mapa.cor(x, y, a)) {
-            double v = comparar(q, c.x, c.y, z, SUAVE, {x, y, a}, 7);
+        for (auto &[a, v_] : mapa.andares) for (int y = mapa.y0; y < mapa.y0 + mapa.h; y += 2) for (int x = mapa.x0; x < mapa.x0 + mapa.w; x += 2) if (mapa.cor(x, y, a)) {
+            double v = comparar(q, c.x, c.y, z, SUAVE, {x, y, a}, mapa.tem_totem(a) ? 7 : 2);
             if (v < .85 && (bons.size() < 40 || v < bons.back().first)) {
                 bons.insert(std::upper_bound(bons.begin(), bons.end(), v, [](double v, auto &o) { return v < o.first; }), {v, {x, y, a}});
                 if (bons.size() > 40) bons.pop_back();
@@ -385,7 +388,7 @@ bool Visao::procurar_mapa(const Quadro &q, double t) {
         }
         for (auto &o : bons) for (int ay = -1; ay <= 1; ay++) for (int ax = -1; ax <= 1; ax++) {
             Casa p{o.second[0] + ax, o.second[1] + ay, o.second[2]};
-            if (double v = comparar(q, c.x, c.y, z, SUAVE, p, 3); v < melhor + .1) for (Como s : {COR, SUAVE}) {
+            if (double v = comparar(q, c.x, c.y, z, SUAVE, p, mapa.tem_totem(p[2]) ? 3 : 2); v < melhor + .1) for (Como s : {COR, SUAVE}) {
                 v = comparar(q, c.x, c.y, z, s, p, 1);
                 if (v < melhor) melhor = v, onde = p, z_ = z, mx = c.x, my = c.y;
             }
@@ -394,22 +397,46 @@ bool Visao::procurar_mapa(const Quadro &q, double t) {
     if (melhor >= PARECE) return false;
     double luz = 2; const Casa meio = onde;
     for (int ay = -2; ay <= 2; ay++) for (int ax = -2; ax <= 2; ax++) {
-        Casa p{meio[0] + ax, meio[1] + ay, meio[2]}; if (double v = comparar(q, mx, my, z_, LUZ, p, 1); v < luz) luz = v, onde = p;
+        Casa p{meio[0] + ax, meio[1] + ay, meio[2]}; if (double v = comparar(q, mx, my, z_, mapa.tem_totem(p[2]) ? LUZ : SUAVE, p, 1); v < luz) luz = v, onde = p;
     }
-    canto_mapa = std::array<int, 2>{mx, my}; zoom = z_; lugar = onde; t_lugar = t; erros = 0;
-    relato += "minimapa " + std::to_string(mx) + " " + std::to_string(my) + " zoom " + std::to_string(z_) + " em " + std::to_string(onde[0]) + " " + std::to_string(onde[1]) + " diferenca " + std::to_string(melhor) + " pelo brilho " + std::to_string(luz) + "\n";
+    canto_mapa = std::array<int, 2>{mx, my}; zoom = z_; lugar = onde; t_lugar = t_mal = t; erros = 0;
+    relato += "minimapa " + std::to_string(mx) + " " + std::to_string(my) + " zoom " + std::to_string(z_) + " em " + std::to_string(onde[0]) + " " + std::to_string(onde[1]) + " " + std::to_string(onde[2]) + " diferenca " + std::to_string(melhor) + " pelo brilho " + std::to_string(luz) + "\n";
+    return true;
+}
+
+// A escada leva para outro andar quase no mesmo ponto. O minimapa de la ainda se parece um pouco com o daqui, entao o que vale
+// e com qual andar ele se parece mais.
+bool Visao::outro_andar(const Quadro &q, double t, const Casa &daqui) {
+    const int mx = (*canto_mapa)[0], my = (*canto_mapa)[1];
+    const double aqui = comparar(q, mx, my, zoom, SUAVE, daqui, 2);
+    double melhor = std::min(PARECE + .1, aqui - .1); Casa onde{}; bool mudou = false;
+    for (auto &[z, v_] : mapa.andares) if (std::abs(z - daqui[2]) == 1) {
+        const int salto = mapa.tem_totem(z) ? 5 : 2; double b = 1; Casa o{};
+        for (int dy = -8; dy <= 8; dy += 2) for (int dx = -8; dx <= 8; dx += 2) {
+            Casa p{daqui[0] + dx, daqui[1] + dy, z}; if (double v = comparar(q, mx, my, zoom, SUAVE, p, salto); v < b) b = v, o = p;
+        }
+        if (b < 1) for (int ay = -1; ay <= 1; ay++) for (int ax = -1; ax <= 1; ax++) {
+            Casa p{o[0] + ax, o[1] + ay, z}; if (double v = comparar(q, mx, my, zoom, SUAVE, p, 2); v < melhor) melhor = v, onde = p, mudou = true;
+        }
+    }
+    if (!mudou) return false;
+    relato += "andar " + std::to_string(onde[2]) + " em " + std::to_string(onde[0]) + " " + std::to_string(onde[1]) + " diferenca " + std::to_string(melhor) + ", no " + std::to_string(daqui[2]) + " era " + std::to_string(aqui) + "\n";
+    de = onde; lugar = onde; t_lugar = t_moveu = t_mal = t; erros = 0; vistos.clear();
     return true;
 }
 
 bool Visao::achar_lugar(const Quadro &q, double t) {
     if (!canto_mapa || !lugar) return procurar_mapa(q, t);
+    if (t - t_andar >= .4 || t < t_andar) { t_andar = t; if (outro_andar(q, t, *lugar)) return true; }
+    const Como como = mapa.tem_totem((*lugar)[2]) ? LUZ : SUAVE;
     double b = 1; Casa o = *lugar;
     for (int r = 0; r <= 3 && b >= .02; r++) for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++) if (std::max(std::abs(dx), std::abs(dy)) == r) {
         Casa p{(*lugar)[0] + dx, (*lugar)[1] + dy, (*lugar)[2]};
-        double v = comparar(q, (*canto_mapa)[0], (*canto_mapa)[1], zoom, LUZ, p, 2) + (r ? .003 : 0); if (v < b) b = v, o = p;
+        double v = comparar(q, (*canto_mapa)[0], (*canto_mapa)[1], zoom, como, p, 2) + (r ? .003 : 0); if (v < b) b = v, o = p;
     }
-    if (b > PERDE) {                       // outro zoom, outro andar ou longe: procura de novo
-        if (++erros > 8) { canto_mapa.reset(); lugar.reset(); }
+    if (b < MAL || t < t_mal) t_mal = t;
+    if (b > PERDE || t - t_mal > MAL_S) {  // outro zoom, outro andar ou longe: procura de novo
+        if (++erros > 8 || b <= PERDE) { canto_mapa.reset(); lugar.reset(); }
         return false;
     }
     erros = 0;

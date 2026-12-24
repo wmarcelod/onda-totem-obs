@@ -42,6 +42,8 @@ de que lados cada uma toma o dano e um desenho de 17 x 13 casas em volta de voc�
 **A página é pública**: quem abrir o site vê esses nomes enquanto você envia. Vídeo, imagem, conversa e
 coordenadas do mapa não saem do seu computador. Para parar, desligue o filtro.
 
+No andar de cima, que não tem totem, o filtro envia só que a pessoa está em outro andar: ela não toma o dano e o site não apita por ela.
+
 ## O quanto acerta
 
 Medido com vídeos de uma hunt, com dois OBS lendo ao mesmo tempo telas de duas pessoas diferentes, 0,3 s antes do dano:
@@ -53,8 +55,8 @@ Medido com vídeos de uma hunt, com dois OBS lendo ao mesmo tempo telas de duas 
 | as duas juntas | 66 | 1 | 2 | 4 |
 
 "Sem resposta" é, na maioria, quem não estava naquela tela: quanto mais gente da party usa, menos sobra. Parte dos vídeos também serviu para
-ajustar a leitura, então espere um pouco menos que isso. Ainda falta testar com o jogo aberto, em outras resoluções e com
-outro zoom do minimapa. Não confie só nele.
+ajustar a leitura, então espere um pouco menos que isso. A versão 1.0.0 já foi usada com o jogo aberto, por duas pessoas; a troca de
+andar da 1.0.1 foi testada em vídeos gravados. Ainda falta testar em outras resoluções e com outro zoom do minimapa. Não confie só nele.
 
 ## Compilar
 

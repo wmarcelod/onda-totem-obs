@@ -79,8 +79,8 @@ bool Painel::perto(const Mapa &mapa) const {
 std::string Painel::corpo(double agora, const Mapa &mapa, double dif, double erro, const std::string &id) const {
     auto o = proxima(agora); if (!o || !eu) return "";
     auto no_site = [&](double t) { return std::to_string((long long)std::llround(t * 1000 + dif)); };
-    std::string t, r, p;
-    for (int y = -VY; y <= VY; y++) for (int x = -VX; x <= VX; x++) {
+    std::string t, r, p; const bool desenha = mapa.tem_totem((*eu)[2]);          // sem totem no andar nao ha onda, nem desenho
+    if (desenha) for (int y = -VY; y <= VY; y++) for (int x = -VX; x <= VX; x++) {
         Casa c{(*eu)[0] + x, (*eu)[1] + y, (*eu)[2]};
         bool totem = std::find(mapa.totens.begin(), mapa.totens.end(), c) != mapa.totens.end();
         t += totem ? 'T' : muro_certo(c, o->t) ? 'M' : muro_deve(c, agora) ? 'm' : mapa.segura(c) ? '#' : '.';
@@ -92,9 +92,9 @@ std::string Painel::corpo(double agora, const Mapa &mapa, double dif, double err
         bool cabe = vejo && x >= 0 && y >= 0 && x <= 2 * VX && y <= 2 * VY;
         p += std::string(p.empty() ? "" : ",") + "{\"v\":\"?\",\"n\":\"" + m.nome.substr(0, 30) + "\",\"h\":" + (vejo ? std::to_string(lados(m.casa, mapa, *o)) : "null")
             + (vejo ? ",\"w\":" + std::to_string(protegido(m.casa, mapa, *o)) : "")
-            + ",\"p\":" + (cabe ? std::to_string(y * (2 * VX + 1) + x) : "null") + "}";
+            + (desenha ? ",\"p\":" + (cabe ? std::to_string(y * (2 * VX + 1) + x) : "null") : "") + "}";
     }
     return "{\"id\":\"" + id + "\",\"rank\":0,\"at\":" + no_site(o->t) + ",\"side\":" + std::to_string(o->lado) + ",\"seen\":" + no_site(t_leitura)
-        + ",\"error\":" + std::to_string(std::min(2900, (int)std::lround(o->incerteza_ms + erro + 40))) + ",\"people\":[" + p + "],\"map\":{\"w\":"
-        + std::to_string(2 * VX + 1) + ",\"t\":\"" + t + "\",\"r\":\"" + r + "\"},\"others\":null}";
+        + ",\"error\":" + std::to_string(std::min(2900, (int)std::lround(o->incerteza_ms + erro + 40))) + ",\"people\":[" + p + "],\"map\":"
+        + (desenha ? "{\"w\":" + std::to_string(2 * VX + 1) + ",\"t\":\"" + t + "\",\"r\":\"" + r + "\"}" : "null") + ",\"others\":null}";
 }
