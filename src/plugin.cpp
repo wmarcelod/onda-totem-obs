@@ -18,7 +18,7 @@
 
 static const char *SITE = "https://totem.marcelod.com.br/publish";
 static const uint64_t CADA_NS = 50'000'000;          // um quadro a cada 50 ms
-static const double RITMO = .25, BATIDA = 1, VELHA = 2;      // segundos: olha, repete sem mudanca, e leitura velha nao sai
+static const double RITMO = .25, BATIDA = 1, VELHA = 2, PRONTO = 1.5;      // segundos: olha, repete sem mudanca, leitura velha nao sai, e parou de digitar
 static double agora() { return os_gettime_ns() / 1e9; }
 
 // ------------------------------------------------------------------ correio: um pedido por vez, sem pressa e sem travar ninguem
@@ -108,7 +108,7 @@ struct Filtro {
     std::mutex tranca; std::condition_variable chegou; std::vector<uint8_t> novo; int nw = 0, nh = 0; double nt = 0; bool tem = false; std::atomic<bool> sair{false};
     std::vector<RECT> partes;                        // depois de achadas, so a janela do jogo, o minimapa e o que os avisos olham sao copiados
     bool quer_tudo = false, veio_tudo = false; std::atomic<bool> diz[AVISOS]; Voz voz;
-    std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_avisos, estado_site, codigo, endereco;
+    std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_avisos, estado_site, codigo, endereco, pagina; double mudou = -1e9;      // `mudou`: a hora da ultima tecla no nome ou no codigo
     std::atomic<double> perto_em{-1e9};              // quando leu um totem por perto pela ultima vez
     Mapa mapa; std::thread leitor, carteiro;
 
@@ -178,15 +178,18 @@ struct Filtro {
     }
 
     void entregar() {
-        Correio c; std::string id, dito, antes; double mandado = -1e9, folga = 0; bool no_ar = false; std::random_device acaso;
+        Correio c; std::string id, dito, antes; double mandado = -1e9, folga = 0, espera = 0; bool no_ar = false; std::random_device acaso;
         for (int i = 0; i < 8; i++) { char b[5]; snprintf(b, 5, "%04x", acaso() & 0xffff); id += b; }
         auto fim = [&](const std::string &cod) { if (no_ar) c.mandar(cod, "{\"id\":\"" + id + "\",\"rank\":0,\"end\":true}"); no_ar = false; };
         std::string cod, url;
         while (true) {
-            { std::unique_lock l(tranca); if (chegou.wait_for(l, std::chrono::milliseconds(folga > 0 ? (int)(folga * 1000) : (int)(RITMO * 1000)), [&] { return sair.load(); })) break; }
-            folga = 0; std::optional<Painel> p; { std::lock_guard l(t_foto); p = foto; cod = codigo; url = endereco; }
-            std::string e; double t = agora();
-            if (cod.empty()) e = "falta o código ou o nome da sala";
+            { std::unique_lock l(tranca); if (chegou.wait_for(l, std::chrono::milliseconds((int)((folga > 0 ? std::min(folga, .5) : RITMO) * 1000)), [&] { return sair.load(); })) break; }
+            double t = agora(); std::optional<Painel> p; std::string velho = cod;
+            { std::lock_guard l(t_foto); p = foto; if (t - mudou > PRONTO) cod = codigo, url = endereco; }      // meio nome digitado nao vira sala
+            if (cod != velho) fim(velho), antes.clear(), espera = 0;          // mudou de sala: sai da outra na hora
+            if (t < espera) continue;
+            folga = 0; std::string e;
+            if (cod.empty()) e = "parado";
             else if (!c.abrir(url.empty() ? SITE : url)) e = "endereço inválido";
             else if (!p || t - p->t_leitura > VELHA || !p->perto(mapa) || !p->proxima(t)) { fim(cod); e = "esperando a leitura da imagem"; }
             else {
@@ -201,18 +204,37 @@ struct Filtro {
                 if (st == 401) e = "o site recusou o código", folga = 30; else if (st == 409) e = "este código já está em uso em outro lugar", folga = 5;
                 else if (st == 410) c.amostras.clear(); else if (st == 429) folga = 1; else if (st == 423) e = "a sala já tem 12 pessoas transmitindo", folga = 10; else if (st != 200) e = st ? "o site respondeu " + std::to_string(st) : "sem resposta do site", folga = 3;
             }
+            espera = folga > .5 ? t + folga : 0;
             if (e != dito) blog(LOG_NORMAL, "[onda-totem] site: %s", (dito = e).c_str());
             std::lock_guard l(t_foto); estado_site = e; nomes = c.nomes;
         }
         fim(cod);
     }
-    std::string estado() { std::lock_guard l(t_foto); return "Imagem: " + estado_leitura + "\nAvisos: " + estado_avisos + "\nSite: " + estado_site; }
+    std::string estado() { std::lock_guard l(t_foto); return "Página: " + pagina + "\nImagem: " + estado_leitura + "\nAvisos: " + estado_avisos + "\nSite: " + estado_site; }
 };
+
+// O nome da sala como o site entende: 3 a 24 letras sem acento, numeros ou hifen. Serve tambem o endereco inteiro, colado.
+static std::string sala_de(std::string s) {
+    while (!s.empty() && (unsigned char)s.back() <= 32) s.pop_back();
+    if (size_t i = s.find('?'); i != std::string::npos) s.resize(i);
+    if (size_t i = s.rfind('/'); i != std::string::npos) s.erase(0, i + 1);
+    size_t i = 0; while (i < s.size() && (unsigned char)s[i] <= 32) i++;
+    s.erase(0, i); for (char &k : s) if (k >= 'A' && k <= 'Z') k += 32;
+    return s;
+}
+static bool nome_de_sala(const std::string &s) { return s.size() >= 3 && s.size() <= 24 && s.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == std::string::npos; }
 
 static void configurar(void *d, obs_data_t *s) {
     auto f = (Filtro *)d; std::string c = obs_data_get_string(s, "codigo"), limpo; for (char k : c) if (k > 32 && k < 127) limpo += k;
+    std::string sala = sala_de(obs_data_get_string(s, "sala")), site = obs_data_get_string(s, "endereco"), pagina;
+    if (site.empty()) site = SITE;
+    if (size_t i = site.find("://"); i != std::string::npos) site.erase(0, i + 3);
+    site.resize(std::min(site.size(), site.find('/')));
+    if (!sala.empty()) limpo = nome_de_sala(sala) ? sala : "", pagina = limpo.empty() ? "o nome da sala tem de 3 a 24 letras sem acento, números ou hífen" : site + "/" + sala;
+    else if (limpo.empty()) pagina = "falta o nome da sala ou o código";
+    else pagina = nome_de_sala(sala_de(limpo)) ? site + "/" + sala_de(limpo) : site + ", com o código";
     for (int i = 0; i < AVISOS; i++) f->diz[i] = obs_data_get_bool(s, DITOS[i].chave);
-    std::lock_guard l(f->t_foto); f->codigo = limpo; f->endereco = obs_data_get_string(s, "endereco");
+    std::lock_guard l(f->t_foto); if (f->codigo != limpo) f->codigo = limpo, f->mudou = agora(); f->pagina = pagina; f->endereco = obs_data_get_string(s, "endereco");
 }
 static const Nucleo NUCLEO = {
     sizeof(Nucleo), VERSAO_NUMERO,
@@ -222,7 +244,8 @@ static const Nucleo NUCLEO = {
     [](obs_data_t *s) { obs_data_set_default_string(s, "endereco", SITE); for (auto &a : DITOS) obs_data_set_default_bool(s, a.chave, true); },
     [](void *d, Toque toque) {
         auto p = obs_properties_create();
-        obs_properties_add_text(p, "codigo", "Código ou nome da sala", TEXTO_SENHA);
+        obs_properties_add_text(p, "sala", "Nome da sala", TEXTO_COMUM);      // o nome vale mais: quem tem codigo e escreve uma sala vai para a sala
+        obs_properties_add_text(p, "codigo", "ou código da party", TEXTO_SENHA);
         for (auto &a : DITOS) obs_properties_add_bool(p, a.chave, a.opcao);
         obs_properties_add_button(p, "ouvir", "Ouvir a voz dos avisos", toque);
         obs_properties_add_text(p, "estado", d ? ((Filtro *)d)->estado().c_str() : "", TEXTO_AVISO);

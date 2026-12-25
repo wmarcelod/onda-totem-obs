@@ -22,7 +22,7 @@ struct obs_source_info {                             // ate onde interessa: o re
     void (*video_render)(void *, gs_effect_t *);
 };
 enum { TIPO_FILTRO = 1, SAIDA_VIDEO = 1 << 0, COR_BGRA = 5, SEM_PROFUNDIDADE = 0, MISTURA_ZERO = 0, MISTURA_UM = 1, LIMPA_COR = 1,
-       TEXTO_SENHA = 1, TEXTO_AVISO = 3, LOG_AVISO = 200, LOG_NORMAL = 300 };
+       TEXTO_COMUM = 0, TEXTO_SENHA = 1, TEXTO_AVISO = 3, LOG_AVISO = 200, LOG_NORMAL = 300 };
 
 OBS_DLL void obs_register_source_s(const obs_source_info *, size_t);
 OBS_DLL void obs_source_skip_video_filter(obs_source_t *);
