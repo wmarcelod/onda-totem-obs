@@ -14,6 +14,10 @@ Windows, OBS 28 ou mais novo, 64 bits.
 2. Abra o OBS (se já estava aberto, feche e abra de novo). Na fonte que captura o jogo: botão direito, **Filtros**, **+**, **Onda do totem**.
 3. Em **Nome da sala**, escreva o nome que a sua party combinou. Quem recebeu um código deixa o nome vazio e escreve o código.
 
+**Sem abrir o instalador:** baixe o `onda-totem-obs.zip` na mesma página, feche o OBS e copie a pasta `onda-totem` do ZIP para
+`C:\ProgramData\obs-studio\plugins` (se `plugins` não existir, crie). É o mesmo arquivo que o instalador põe lá, e só precisa ser feito
+uma vez: ele também se atualiza sozinho.
+
 O instalador só copia um arquivo, `C:\ProgramData\obs-studio\plugins\onda-totem\bin\64bit\onda-totem.dll`. Para desinstalar, feche o OBS e
 apague as pastas `onda-totem` de `C:\ProgramData\obs-studio\plugins\` e de `%LOCALAPPDATA%`.
 
