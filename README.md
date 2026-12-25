@@ -9,20 +9,30 @@ Só lê a imagem que o OBS recebe. Não abre o jogo, não mexe nele e não grava
 
 Windows, OBS 28 ou mais novo, 64 bits.
 
-1. Baixe o `onda-totem-obs.zip` na [última versão](../../releases/latest).
-2. Feche o OBS.
-3. Copie a pasta `onda-totem` de dentro do zip para `C:\ProgramData\obs-studio\plugins\` (crie a pasta `plugins`
-   se ela não existir). O arquivo fica em
-   `C:\ProgramData\obs-studio\plugins\onda-totem\bin\64bit\onda-totem.dll`.
-4. Abra o OBS. Na fonte que captura o jogo: botão direito, **Filtros**, **+**, **Onda do totem**.
-5. Cole o seu código.
+1. Baixe o `onda-totem-instalar.exe` na [última versão](../../releases/latest) e abra. O programa não é assinado, então o Windows pode
+   mostrar um aviso azul: **Mais informações**, **Executar assim mesmo**.
+2. Abra o OBS (se já estava aberto, feche e abra de novo). Na fonte que captura o jogo: botão direito, **Filtros**, **+**, **Onda do totem**.
+3. Escreva o nome da sala da sua party, ou o seu código, se você recebeu um.
 
-O site só aceita quem tem código, e quem dá o código é o dono do site. Cada pessoa usa o seu.
+O instalador só copia um arquivo, `C:\ProgramData\obs-studio\plugins\onda-totem\bin\64bit\onda-totem.dll`. Para desinstalar, feche o OBS e
+apague as pastas `onda-totem` de `C:\ProgramData\obs-studio\plugins\` e de `%LOCALAPPDATA%`.
+
+### Salas
+
+Cada party tem a sua página: combine um nome, com 3 a 24 letras sem acento, números ou hifens, e abra `totem.marcelod.com.br/nome`. Quem
+transmite escreve o mesmo nome no filtro. Não precisa criar nada antes. Quem souber o nome também pode ver e transmitir nela, então
+escolha um que não seja óbvio. A página inicial, sem nome, só aceita quem tem código.
+
+### Atualização
+
+O filtro se atualiza sozinho. Quando o OBS abre e a cada 30 minutos, ele pergunta ao site se há versão nova, baixa, confere a assinatura
+de quem fez o filtro e troca, sem fechar o OBS e só longe de totem. Se a versão nova derrubar o OBS duas vezes, ele volta para a anterior.
+Para desligar, desmarque **Atualizar sozinho** no filtro.
 
 ## O que ele precisa ver
 
 - O jogo inteiro na fonte, sem outra janela na frente. O filtro vai na fonte do jogo, não na cena.
-- O minimapa, no zoom normal (1 ponto por casa).
+- O minimapa pode estar em qualquer zoom, ou coberto. Só no andar 15 ele precisa aparecer, sem afastar o zoom.
 - Os nomes e as barras de vida das pessoas ligados no jogo.
 
 Em **Atualizar o estado**, dentro do filtro, aparece o que ele está lendo:
@@ -32,7 +42,8 @@ Em **Atualizar o estado**, dentro do filtro, aparece o que ele está lendo:
 | `falta ver duas ondas do totem na tela` | já sabe onde você está; espera duas ondas para acertar a hora |
 | `lendo a onda` e `enviando` | funcionando |
 | `sem totem por perto` | longe de totem ele não envia nada |
-| `o site recusou o código` | código colado errado |
+| `o site recusou o código` | código errado, ou nome de sala com acento, espaço ou menos de 3 letras |
+| `a sala já tem 12 pessoas transmitindo` | espere alguém sair |
 | `este código já está em uso em outro lugar` | outra pessoa, ou outro OBS seu, está com o mesmo código |
 
 ## Avisos por voz
@@ -66,7 +77,7 @@ Medido com vídeos de uma hunt, com dois OBS lendo ao mesmo tempo telas de duas 
 
 "Sem resposta" é, na maioria, quem não estava naquela tela: quanto mais gente da party usa, menos sobra. Parte dos vídeos também serviu para
 ajustar a leitura, então espere um pouco menos que isso. A versão 1.0.0 já foi usada com o jogo aberto, por duas pessoas; a troca de
-andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. Ainda falta testar em outras resoluções e com outro zoom do minimapa. Não confie só nele.
+andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. A 1.2.0, que aceita qualquer zoom do minimapa, também. Ainda falta testar em outras resoluções. Não confie só nele.
 
 ## Compilar
 
@@ -76,15 +87,17 @@ Com o Visual Studio 2022 ou o Build Tools (C++ e SDK do Windows). O código do O
 powershell -ExecutionPolicy Bypass -File src\compilar.ps1 -Saida build
 ```
 
-A DLL sai em `build\obj\onda-totem.dll`.
+A DLL e o instalador saem em `build\obj`.
 
 | Arquivo | O que faz |
 |---|---|
-| `src/plugin.cpp` | o filtro do OBS e o envio para o site |
-| `src/visao.cpp` | lê um quadro: minimapa, nomes, escudos da party, magic walls e a onda |
+| `src/casca.cpp` | o que o OBS carrega: registra o filtro e troca a versão |
+| `src/plugin.cpp` | o filtro e o envio para o site |
+| `src/instalar/` | o instalador |
+| `src/visao.cpp` | lê um quadro: chão, minimapa, nomes, escudos da party, magic walls e a onda |
 | `src/onda.cpp` | junta as leituras: hora da próxima onda e quem ela pega |
 | `src/avisos.cpp` | os avisos de amuleto, anel e boost de XP |
-| `src/mapa.h`, `src/muro.h`, `src/avisos_modelos.h` | o mapa em volta dos totens, as fases da magic wall e os pedaços da tela que os avisos procuram |
+| `src/mapa.h`, `src/chao.h`, `src/muro.h`, `src/avisos_modelos.h` | o mapa em volta dos totens, as fases da magic wall e os pedaços da tela que os avisos procuram |
 | `src/testar.cpp` | mede a leitura em um vídeo, sem o OBS |
 
 ## Licença

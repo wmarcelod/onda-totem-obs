@@ -1,0 +1,19 @@
+#pragma code_page(65001)
+#include <winver.h>
+#include "../versao.h"
+1 24 "instalar.manifest"
+FILTRO 10 "onda-totem.dll"
+1 VERSIONINFO
+FILEVERSION VERSAO_PARTES
+PRODUCTVERSION VERSAO_PARTES
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo" BEGIN BLOCK "041604b0" BEGIN
+    VALUE "FileDescription", "Instalador do filtro Onda do totem para o OBS"
+    VALUE "ProductName", "Onda do totem"
+    VALUE "ProductVersion", VERSAO_TEXTO
+    VALUE "OriginalFilename", "onda-totem-instalar.exe"
+  END END
+  BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x416, 1200 END
+END

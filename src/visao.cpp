@@ -2,10 +2,12 @@
 #include "visao.h"
 #include "mapa.h"
 #include "muro.h"
+#include "chao.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <xmmintrin.h>
 #include <windows.h>
 
 static const int DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};
@@ -16,8 +18,9 @@ static const double JOGADOR[2] = {7.27, 4.73}, BICHO[2] = {7.52, 4.92};      // 
 static const double PERDE = .62;                      // o mesmo, pelo brilho, para quem ja foi achado
 static const double MAL = .52;                        // acima disto por MAL_S segundos, o lugar nao e mais este
 static const double MAL_S = 2;
+static const double CHAO_BOM = .42, CHAO_MIN = .28, CHAO_FOLGA = .12, CHAO_S = .6;      // o quanto a janela do jogo se parece com o chao do lugar
 static const double PARECE = .4;                     // o quanto o minimapa pode diferir do mapa (1 - correlacao)
-static const int MAPA_LARG = 106, MAPA_ALT = 109, CENTRO_X = 53, CENTRO_Y = 54;
+static const int MAPA_LARG = 106, MAPA_ALT = 109, CENTRO_X = 53, CENTRO_Y = 54;      // a casa da pessoa comeca aqui no zoom 1, e um pouco antes nos maiores
 
 static inline int brilho(const uint8_t *p) { return std::max({p[0], p[1], p[2]}); }
 static int divide(int a, int b) { int q = a / b; return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q; }
@@ -74,6 +77,114 @@ bool Mapa::pega(const Casa &c, int lado, const std::set<Casa> &muros) const {
         if (livre) return true;
     }
     return false;
+}
+
+// ------------------------------------------------------------------ chao
+// divide cada ponto pela claridade media em volta: a luz do personagem, que muda de pessoa para pessoa, sai da conta
+static void sem_luz(std::vector<float> *a, const std::vector<float> &m, int w, int h) {
+    const int R = 5; std::vector<float> s(m.size()), n(m), o(m.size());
+    for (size_t i = 0; i < s.size(); i++) s[i] = (a[0][i] + a[1][i] + a[2][i]) * m[i];
+    for (auto *v : {&s, &n}) for (int passe = 0; passe < 2; passe++) {
+        for (int y = 0; y < h; y++) { const float *p = &(*v)[(size_t)y * w]; float t = 0; for (int x = -R; x < w; x++) { if (x + R < w) t += p[x + R]; if (x - R - 1 >= 0) t -= p[x - R - 1]; if (x >= 0) o[(size_t)y * w + x] = t; } }
+        std::vector<float> t(w, 0);
+        for (int y = -R; y < h; y++) for (int x = 0; x < w; x++) { if (y + R < h) t[x] += o[(size_t)(y + R) * w + x]; if (y - R - 1 >= 0) t[x] -= o[(size_t)(y - R - 1) * w + x]; if (y >= 0) (*v)[(size_t)y * w + x] = t[x]; }
+    }
+    for (size_t i = 0; i < s.size(); i++) { const float g = m[i] ? 3 * n[i] / std::max(s[i], 1e-3f) : 0; for (int k = 0; k < 3; k++) a[k][i] *= g; }
+}
+
+Chao::Chao() : z(CHAO_Z), rl(CHAO_W * 4), ra(CHAO_H * 4) {
+    auto valor = [](char c) { return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : 63; };
+    const int W = CHAO_W * 2, H = CHAO_H * 2;
+    auto em = [&](int x, int y, int k) { return valor(CHAO[std::clamp(y, 0, H - 1)][std::clamp(x, 0, W - 1) * 3 + k]); };
+    sabe.assign((size_t)rl * ra, 0); for (auto &r : ref) r.assign(sabe.size(), 0);
+    for (auto &t : tela) t.assign((size_t)L * A, 0);
+    vale.assign((size_t)L * A, 1);
+    for (int y = 0; y < ra; y++) for (int x = 0; x < rl; x++) {
+        if (!em(x / 2, y / 2, 0)) continue;
+        // entre dois pontos do desenho, a mistura dos vizinhos (3/4 e 1/4)
+        const int vx = x / 2 + (x % 2 ? 1 : -1), vy = y / 2 + (y % 2 ? 1 : -1); size_t i = (size_t)y * rl + x; sabe[i] = 1;
+        for (int k = 0; k < 3; k++) {
+            float a = (float)em(x / 2, y / 2, k), b = (float)em(vx, y / 2, k), c = (float)em(x / 2, vy, k), d = (float)em(vx, vy, k);
+            if (!b) b = a; if (!c) c = a; if (!d) d = a;
+            ref[k][i] = (9 * a + 3 * b + 3 * c + d) / 16;
+        }
+    }
+    sem_luz(ref, sabe, rl, ra);
+    for (int y = 5; y + 6 <= CHAO_H; y++) for (int x = 7; x + 8 <= CHAO_W; x++) {
+        int n = 0; for (int j = 0; j < 11; j++) for (int i = 0; i < 15; i++) n += sabe[(size_t)((y - 5 + j) * 4) * rl + (x - 7 + i) * 4] > 0;
+        if (n > 90 && sabe[(size_t)(y * 4) * rl + x * 4] > 0) casas.push_back({x, y});
+    }
+}
+
+void Chao::olhar(const Quadro &q, double jx, double jy, double jw, double jh) {
+    const double pw = jw / L, ph = jh / A;
+    std::vector<int> px; for (int i = 0; i < L; i++) for (int k = 0; k < 6; k++) px.push_back(std::clamp((int)(jx + (i + (k + .5) / 6) * pw), 0, q.w - 1) * 4);
+    for (int j = 0; j < A; j++) {
+        int s[L][3] = {};
+        for (int k = 0; k < 6; k++) {
+            const uint8_t *p = q.em(0, std::clamp((int)(jy + (j + (k + .5) / 6) * ph), 0, q.h - 1));
+            for (int i = 0, n = 0; i < L; i++) for (int m = 0; m < 6; m++, n++) { const uint8_t *c = p + px[n]; s[i][0] += c[0]; s[i][1] += c[1]; s[i][2] += c[2]; }
+        }
+        for (int i = 0; i < L; i++) for (int c = 0; c < 3; c++) tela[c][(size_t)j * L + i] = s[i][c] / 36.f;
+    }
+    // onda, magia e golpe: muito mais claros ou coloridos que o chao a mesma distancia da pessoa
+    std::vector<float> anel[8]; auto dist = [](int x, int y) { return std::min(7, (int)(std::hypot(x + .5 - L / 2, y + .5 - A / 2) / 4)); };
+    auto claro = [&](size_t i) { return std::max({tela[0][i], tela[1][i], tela[2][i]}); };
+    for (int y = 0; y < A; y++) for (int x = 0; x < L; x++) anel[dist(x, y)].push_back(claro((size_t)y * L + x));
+    float base[8]; for (int k = 0; k < 8; k++) { std::nth_element(anel[k].begin(), anel[k].begin() + anel[k].size() / 3, anel[k].end()); base[k] = std::max(8.f, anel[k][anel[k].size() / 3]); }
+    for (int y = 0; y < A; y++) for (int x = 0; x < L; x++) {
+        const size_t i = (size_t)y * L + x; const float c = claro(i), b = base[dist(x, y)];
+        // a casa do meio e o nome em cima dela sao a propria pessoa
+        vale[i] = c < 1.9f * b && c - std::min({tela[0][i], tela[1][i], tela[2][i]}) < .75f * b && !(x >= 28 && x < 32 && y >= 16 && y < 28);
+        for (auto &t : tela) t[i] *= vale[i];
+    }
+    sem_luz(tela, vale, L, A);
+}
+
+float Chao::nota(int cx, int cy, int salto) const {
+    if (cx <= -L || cy <= -A || cx >= rl || cy >= ra) return -1;
+    float n = 0, sa[3] = {}, sb[3] = {}, aa = 0, bb = 0, ab = 0;
+    for (int j = std::max(0, -cy); j < std::min(A, ra - cy); j += salto) {
+        const int i0 = (std::max(0, -cx) + 3) / 4 * 4, i1 = std::min(L, rl - cx) / 4 * 4;
+        const float *m = &sabe[(size_t)(cy + j) * rl] + cx, *u = &vale[(size_t)j * L]; __m128 N = _mm_setzero_ps(), X = N, Y = N, Z = N;
+        for (int i = i0; i < i1; i += 4) N = _mm_add_ps(N, _mm_mul_ps(_mm_loadu_ps(m + i), _mm_loadu_ps(u + i)));
+        for (int k = 0; k < 3; k++) {
+            const float *b = &ref[k][(size_t)(cy + j) * rl] + cx, *a = &tela[k][(size_t)j * L]; __m128 SA = _mm_setzero_ps(), SB = SA;
+            for (int i = i0; i < i1; i += 4) {
+                __m128 v = _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(m + i)), r = _mm_mul_ps(_mm_loadu_ps(b + i), _mm_loadu_ps(u + i));
+                SA = _mm_add_ps(SA, v); SB = _mm_add_ps(SB, r); X = _mm_add_ps(X, _mm_mul_ps(v, v)); Y = _mm_add_ps(Y, _mm_mul_ps(r, r)); Z = _mm_add_ps(Z, _mm_mul_ps(v, r));
+            }
+            alignas(16) float f[4]; _mm_store_ps(f, SA); sa[k] += f[0] + f[1] + f[2] + f[3]; _mm_store_ps(f, SB); sb[k] += f[0] + f[1] + f[2] + f[3];
+        }
+        alignas(16) float f[4]; _mm_store_ps(f, N); n += f[0] + f[1] + f[2] + f[3]; _mm_store_ps(f, X); aa += f[0] + f[1] + f[2] + f[3];
+        _mm_store_ps(f, Y); bb += f[0] + f[1] + f[2] + f[3]; _mm_store_ps(f, Z); ab += f[0] + f[1] + f[2] + f[3];
+    }
+    if (n * salto < .25f * L * A) return -1;
+    for (int k = 0; k < 3; k++) aa -= sa[k] * sa[k] / n, bb -= sb[k] * sb[k] / n, ab -= sa[k] * sb[k] / n;
+    return aa < .003f * n || bb < .003f * n ? -1 : ab / std::sqrt(aa * bb);
+}
+
+Chao::Lugar Chao::perto(double x, double y, int alcance, float freio) const {
+    const int cx = (int)std::lround((x - CHAO_X - 7) * 4), cy = (int)std::lround((y - CHAO_Y - 5) * 4), n = 2 * alcance + 1;
+    std::vector<float> v((size_t)n * n, -1); int m = 0;
+    for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) { 
+        const int k = j * n + i, di = i - alcance, dj = j - alcance; v[k] = nota(cx + di, cy + dj, 2);
+        if (v[k] >= 0) v[k] = std::max(0.f, v[k] - freio * (di * di + dj * dj) / 16);
+        if (v[k] > v[m]) m = k;
+    }
+    const int i = m % n, j = m / n; if (v[m] < 0) return {};
+    // entre dois quartos: o alto da parabola
+    auto pico = [](float a, float b, float c) { float d = a - 2 * b + c; return a < 0 || c < 0 || d > -1e-5f ? 0. : std::clamp(.5 * (a - c) / d, -.5, .5); };
+    double fx = i > 0 && i + 1 < n ? pico(v[m - 1], v[m], v[m + 1]) : 0, fy = j > 0 && j + 1 < n ? pico(v[m - n], v[m], v[m + n]) : 0;
+    const int di = i - alcance, dj = j - alcance;
+    return {v[m] + freio * (di * di + dj * dj) / 16, (cx + i - alcance + fx) / 4 + 7 + CHAO_X, (cy + j - alcance + fy) / 4 + 5 + CHAO_Y};
+}
+
+Chao::Lugar Chao::procurar(double &segunda) const {
+    std::vector<float> v; v.reserve(casas.size()); Lugar r; segunda = -1; int mx = 0, my = 0;
+    for (auto &c : casas) { v.push_back(nota((c[0] - 7) * 4, (c[1] - 5) * 4, 2)); if (v.back() > r.nota) r = {v.back(), (double)c[0] + CHAO_X, (double)c[1] + CHAO_Y}, mx = c[0], my = c[1]; }
+    for (size_t i = 0; i < v.size(); i++) if (std::max(std::abs(casas[i][0] - mx), std::abs(casas[i][1] - my)) > 1) segunda = std::max<double>(segunda, v[i]);
+    return r;
 }
 
 // ------------------------------------------------------------------ letras: a mesma fonte do jogo, desenhada pelo Windows
@@ -333,11 +444,12 @@ void Visao::procurar_janela(const Quadro &q, double t) {
 double Visao::comparar(const Quadro &q, int mx, int my, double z, Como como, const Casa &c, int salto) const {
     // 0: a figura e o mapa variam juntos; 1: nada a ver. So onde esta pessoa ja explorou
     double sp[3] = {}, sm[3] = {}, pp = 0, mm = 0, pm = 0; int n = 0;
+    const int ex = (int)std::floor(CENTRO_X + .5 - z / 2), ey = (int)std::floor(CENTRO_Y + 1 - z / 2);
     for (int j = salto / 2; j < MAPA_ALT; j += salto) for (int i = salto / 2; i < MAPA_LARG; i += salto) {
         if (std::abs(i - CENTRO_X) < 5 && std::abs(j - CENTRO_Y) < 5) continue;                 // a marca de quem joga
         const uint8_t *p = q.em(mx + i, my + j);
         if (brilho(p) < 26) continue;
-        const uint8_t *m = mapa.bgr(c[0] + (int)std::floor((i - CENTRO_X) / z), c[1] + (int)std::floor((j - CENTRO_Y) / z), c[2], como == SUAVE);
+        const uint8_t *m = mapa.bgr(c[0] + (int)std::floor((i - ex) / z), c[1] + (int)std::floor((j - ey) / z), c[2], como == SUAVE);
         // video comprimido guarda a cor com metade dos pontos, e ela sai ate um ponto do lugar; o brilho fica
         auto soma = [&](int k, double a, double b) { sp[k] += a; sm[k] += b; pp += a * a; mm += b * b; pm += a * b; };
         if (como == LUZ) soma(0, .114 * p[0] + .587 * p[1] + .299 * p[2], .114 * m[0] + .587 * m[1] + .299 * m[2]);
@@ -350,9 +462,8 @@ double Visao::comparar(const Quadro &q, int mx, int my, double z, Como como, con
     return mm < 130. * canais * n || pp < 33. * canais * n ? 1 : 1 - pm / std::sqrt(pp * mm);
 }
 
-bool Visao::procurar_mapa(const Quadro &q, double t) {
-    if (t - t_mapa < 3 && t >= t_mapa) return false;
-    t_mapa = t;
+// os cantos onde ha uma moldura do tamanho do minimapa, os melhores antes
+std::vector<std::array<int, 2>> Visao::molduras(const Quadro &q) const {
     const int W = q.w, H = q.h;
     // a moldura: uma linha escura antes (esquerda e alto) e uma clara depois (direita e baixo), sobre o painel cinza
     std::vector<int> E((size_t)W * (H + 1), 0), D(E), C((size_t)(W + 1) * H, 0), B(C);
@@ -373,14 +484,35 @@ bool Visao::procurar_mapa(const Quadro &q, double t) {
         cs.push_back({e + d + c + b, x, y});
     }
     std::sort(cs.begin(), cs.end(), [](const Canto &a, const Canto &b) { return a.v > b.v; });
-    if (cs.size() > 4) cs.resize(4);
+    std::vector<std::array<int, 2>> r; for (auto &c : cs) if (r.size() < 4) r.push_back({c.x, c.y});
+    return r;
+}
+
+// Com o lugar vindo do chao, o minimapa e a reserva para quando um efeito cobre a tela. So vale se mostra este mesmo lugar.
+void Visao::conferir_mapa(const Quadro &q, double t) {
+    const Como como = mapa.tem_totem((*lugar)[2]) ? LUZ : SUAVE;
+    if (canto_mapa) {
+        if (t - t_confere < .5 && t >= t_confere) return;
+        t_confere = t; mapa_bom = comparar(q, (*canto_mapa)[0], (*canto_mapa)[1], zoom, como, *lugar, 2) < MAL;
+        if (mapa_bom) erros = 0; else if (++erros > 8) canto_mapa.reset(), erros = procuras = 0, t_mapa = t;       // mudou de zoom ou de lugar na tela
+    } else if (procuras < 4 && (t - t_mapa > 4 || t < t_mapa)) {
+        t_mapa = t; procuras++; double b = PARECE;
+        for (auto &m : molduras(q)) for (double z : {1., 2., 4.}) if (double v = comparar(q, m[0], m[1], z, SUAVE, *lugar, 1); v < b) b = v, canto_mapa = m, zoom = z;
+        if (canto_mapa) mapa_bom = true, t_confere = t, relato += "minimapa " + std::to_string((*canto_mapa)[0]) + " " + std::to_string((*canto_mapa)[1]) + " zoom " + std::to_string(zoom) + " diferenca " + std::to_string(b) + "\n";
+    }
+}
+
+bool Visao::procurar_mapa(const Quadro &q, double t) {
+    if (t - t_mapa < 3 && t >= t_mapa) return false;
+    t_mapa = t;
     double melhor = PARECE; Casa onde{}; double z_ = 1; int mx = 0, my = 0;
     // Todos os andares do mapa: no que nao tem totem a onda nao pega, e e preciso saber que a pessoa esta la. Ele e uma sala
     // so, com quase tudo preto em volta: com pontos espacados nao sobraria nenhum em cima dela.
-    for (auto &c : cs) for (double z : {1., 2., 4., .5}) {
+    // Afastado (menos de 1 ponto por casa) ele nao diz a casa exata: ai so o chao da janela serve.
+    for (auto &c : molduras(q)) for (double z : {1., 2., 4.}) {
         std::vector<std::pair<double, Casa>> bons;                                              // os melhores por alto, no mapa suavizado
         for (auto &[a, v_] : mapa.andares) for (int y = mapa.y0; y < mapa.y0 + mapa.h; y += 2) for (int x = mapa.x0; x < mapa.x0 + mapa.w; x += 2) if (mapa.cor(x, y, a)) {
-            double v = comparar(q, c.x, c.y, z, SUAVE, {x, y, a}, mapa.tem_totem(a) ? 7 : 2);
+            double v = comparar(q, c[0], c[1], z, SUAVE, {x, y, a}, mapa.tem_totem(a) ? 7 : 2);
             if (v < .85 && (bons.size() < 40 || v < bons.back().first)) {
                 bons.insert(std::upper_bound(bons.begin(), bons.end(), v, [](double v, auto &o) { return v < o.first; }), {v, {x, y, a}});
                 if (bons.size() > 40) bons.pop_back();
@@ -388,9 +520,9 @@ bool Visao::procurar_mapa(const Quadro &q, double t) {
         }
         for (auto &o : bons) for (int ay = -1; ay <= 1; ay++) for (int ax = -1; ax <= 1; ax++) {
             Casa p{o.second[0] + ax, o.second[1] + ay, o.second[2]};
-            if (double v = comparar(q, c.x, c.y, z, SUAVE, p, mapa.tem_totem(p[2]) ? 3 : 2); v < melhor + .1) for (Como s : {COR, SUAVE}) {
-                v = comparar(q, c.x, c.y, z, s, p, 1);
-                if (v < melhor) melhor = v, onde = p, z_ = z, mx = c.x, my = c.y;
+            if (double v = comparar(q, c[0], c[1], z, SUAVE, p, mapa.tem_totem(p[2]) ? 3 : 2); v < melhor + .1) for (Como s : {COR, SUAVE}) {
+                v = comparar(q, c[0], c[1], z, s, p, 1);
+                if (v < melhor) melhor = v, onde = p, z_ = z, mx = c[0], my = c[1];
             }
         }
     }
@@ -445,6 +577,64 @@ bool Visao::achar_lugar(const Quadro &q, double t) {
     return true;
 }
 
+// Do andar de cima o jogo mostra o de baixo em volta, uma casa deslocado, e a tela se parece com a de baixo. Onde embaixo so ha
+// rocha e em cima da para andar, a pessoa esta em cima.
+Casa Visao::andar_de(int x, int y) const {
+    auto anda = [&](int x, int y, int z) { return mapa.cor(x, y, z) > 2; };
+    if (!anda(x, y, chao.z) && anda(x + 1, y + 1, chao.z - 1)) return {x + 1, y + 1, chao.z - 1};
+    return {x, y, chao.z};
+}
+
+// O chao da janela do jogo: vale com o minimapa em qualquer zoom, coberto ou fechado
+bool Visao::pelo_chao(const Quadro &q, double t) {
+    if (!no_chao && t - t_busca < .3 && t >= t_busca) return false;
+    chao.olhar(q, janela->x, janela->y, janela->w, janela->h);
+    Chao::Lugar a;
+    if (no_chao) {
+        const double dt = t - t_chao, px = cam[0] + passo[0] * std::min(dt, .3), py = cam[1] + passo[1] * std::min(dt, .3);      // segue no mesmo embalo
+        a = chao.perto(px, py, 3, .03f);
+        if (a.nota < CHAO_BOM || std::max(std::abs(a.x - px), std::abs(a.y - py)) > .6) a = chao.perto(px, py, 7, .03f);
+        nota_chao = a.nota;
+        if (a.nota < CHAO_MIN) { if (t - t_chao > CHAO_S || t < t_chao) { no_chao = false; relato += "chao perdido\n"; } return false; }
+    } else {
+        t_busca = t; double outra = -1; bool achou = false;
+        if (lugar && t - t_lugar < .5 && std::abs((*lugar)[2] - chao.z + .5) < 1) {        // o minimapa ja disse onde: aqui so acerta a casa
+            const int k = chao.z - (*lugar)[2]; a = chao.perto((*lugar)[0] - k, (*lugar)[1] - k, 7); achou = a.nota >= CHAO_BOM;
+            // o minimapa de outra hunt as vezes se parece com um pedaco deste; o chao de la, nao
+            negou = a.nota >= 0 && !achou ? negou + 1 : 0;
+            if (negou > 10) { negou = 0; canto_mapa.reset(); lugar.reset(); t_mapa = t; relato += "o chao nao e o de la\n"; return false; }
+        }
+        if (!achou) {
+            Chao::Lugar b = chao.procurar(outra);
+            if (b.nota < CHAO_BOM || b.nota - outra < CHAO_FOLGA) { palpite.reset(); return false; }
+            a = chao.perto(b.x, b.y, 3);
+            const bool igual = palpite && std::max(std::abs((*palpite)[0] - a.x), std::abs((*palpite)[1] - a.y)) < 4;   // duas vezes seguidas no mesmo canto
+            palpite = std::array<double, 2>{a.x, a.y};
+            if (!igual) return false;
+        }
+        palpite.reset(); no_chao = true; passo[0] = passo[1] = 0; t_chao = t;
+        for (int k = 0; k < 2; k++) cam[k] = k ? a.y : a.x, pe[k] = (int)std::lround(cam[k]);
+        Casa c = andar_de(pe[0], pe[1]); if (lugar != c) de = lugar.value_or(c), lugar = c;
+        relato += "chao em " + std::to_string(c[0]) + " " + std::to_string(c[1]) + " " + std::to_string(c[2]) + " nota " + std::to_string(a.nota) + " a outra " + std::to_string(outra) + "\n";
+    }
+    // quem anda ja esta na casa para onde vai
+    const double v[2] = {a.x, a.y};
+    for (int k = 0; k < 2; k++) {
+        const double d = v[k] - cam[k], r = resto(v[k]);
+        if (std::abs(r) < .1) pe[k] = (int)std::lround(v[k]);
+        else if (std::abs(d) > .04) pe[k] = (int)(d > 0 ? std::ceil(v[k]) : std::floor(v[k]));
+        else if (std::abs(pe[k] - v[k]) >= 1) pe[k] = (int)std::lround(v[k]);
+        if (const double dt = t - t_chao; dt > .01) passo[k] = dt > .5 ? 0 : std::clamp(d / dt, -12., 12.);
+        cam[k] = v[k];
+    }
+    if (Casa n = andar_de(pe[0], pe[1]); n != *lugar) {
+        if (n[2] != (*lugar)[2]) { vistos.clear(); de = n; relato += "andar " + std::to_string(n[2]) + " em " + std::to_string(n[0]) + " " + std::to_string(n[1]) + "\n"; } else de = *lugar;
+        t_moveu = t; lugar = n;
+    }
+    nota_chao = a.nota; t_chao = t_lugar = t_mal = t; erros = 0;
+    return true;
+}
+
 // ------------------------------------------------------------------ quem esta onde
 size_t distancia(const std::string &a, const std::string &b) {
     std::vector<size_t> d(b.size() + 1); for (size_t j = 0; j < d.size(); j++) d[j] = j;
@@ -484,7 +674,10 @@ void Visao::ler_gente(const Quadro &q, double t, Leitura &r) {
     auto bs = barras(q);
     // quanto a tela ainda deve ao passo: enquanto ela desliza, os bichos parados aparecem fora da casa
     fx = fy = 0; ancora = false; for (auto &b : bs) r.bichos += !b.escudo;
-    if (t - t_moveu < .6) {
+    const bool firme = no_chao && t_chao == t;
+    if (firme) {                                     // a tela, medida pelo chao
+        fx = pe[0] - cam[0]; fy = pe[1] - cam[1]; if (std::abs(fx) < .07) fx = 0; if (std::abs(fy) < .07) fy = 0;
+    } else if (t - t_moveu < .6) {
         double melhor = 0; int ddx = (*lugar)[0] - de[0], ddy = (*lugar)[1] - de[1];
         for (int k = 0; k <= 20; k++) {
             double f = k / 20., v = 0, gx = f * ((ddx > 0) - (ddx < 0)), gy = f * ((ddy > 0) - (ddy < 0));
@@ -499,15 +692,19 @@ void Visao::ler_gente(const Quadro &q, double t, Leitura &r) {
     for (auto &T : mapa.totens) {
         const int dx = T[0] - (*lugar)[0], dy = T[1] - (*lugar)[1];
         if (T[2] != (*lugar)[2] || std::abs(dx) > 8 || std::abs(dy) > 6) continue;
-        double melhor = .5;
+        double melhor = .5; ancora |= firme;         // com um totem na tela, as paredes interessam mesmo andando
         for (auto &b : bs) if (!b.escudo) {
             double x = (b.x + MEIO - janela->x) / tw - BICHO[0] - dx, y = (b.y - janela->y) / th - BICHO[1] - dy;
+            if (firme) {                             // o mesmo ponto, medido mais fino
+                if (std::abs(x - fx) < .3 && std::abs(y - fy) < .3) { r.bichos--; fx = std::abs(x) < .07 ? 0 : x; fy = std::abs(y) < .07 ? 0 : y; break; }
+                continue;
+            }
             if (std::abs(x) > 1.6 || std::abs(y) > 1.6) continue;
             if (double v = nota_nome(q, b, "Radicular Totem"); v > melhor) melhor = v, ancora = true, fx = std::abs(x) < .07 ? 0 : x, fy = std::abs(y) < .07 ? 0 : y;
         }
-        if (ancora) break;
+        if (ancora && !firme) break;
     }
-    r.bichos -= ancora;
+    if (!firme) r.bichos -= ancora;
     int lidos = 0;
     auto nome_de = [&](const Barra &b) {
         double melhor = .5; std::string n;
@@ -648,7 +845,7 @@ void Visao::ver_onda(const Quadro &q, double t, Leitura &r) {
 
 void Visao::recomecar() {
     janela.reset(); canto_mapa.reset(); lugar.reset(); antes_cinza.clear(); mexeu.assign(mexeu.size(), 0); amostras = 0;
-    rosas.clear(); muros.clear(); sem_muro.clear(); vistos.clear(); erros = sem_nome = 0; meu_nome.clear();
+    rosas.clear(); muros.clear(); sem_muro.clear(); vistos.clear(); erros = sem_nome = 0; meu_nome.clear(); no_chao = mapa_bom = false; procuras = negou = 0; palpite.reset();
 }
 
 Leitura Visao::ler(const Quadro &q, double t) {
@@ -657,16 +854,20 @@ Leitura Visao::ler(const Quadro &q, double t) {
     if (!janela) { estado = "procurando a janela do jogo"; procurar_janela(q, t); }
     r.janela = janela.has_value();
     if (!janela) return r;
-    r.minimapa = achar_lugar(q, t);
+    if (pelo_chao(q, t)) r.minimapa = true, conferir_mapa(q, t);           // o chao basta; o minimapa fica de reserva
+    else if (!no_chao || (mapa_bom && canto_mapa)) {
+        r.minimapa = achar_lugar(q, t); if (!lugar) no_chao = false;
+        if (no_chao && r.minimapa) for (int k = 0, d = chao.z - (*lugar)[2]; k < 2; k++) cam[k] = pe[k] = (*lugar)[k] - d, passo[k] = 0;
+    }
+    const bool velho = no_chao && !r.minimapa;       // sem um nem outro neste quadro: nada a dizer de quem esta onde
     if (!lugar || t - t_lugar > 1) {                 // outra hunt: aqui so os avisos servem, e eles perguntam se ha luta
         if (t - t_bichos > .5) { t_bichos = t; bichos = 0; for (auto &b : barras(q)) bichos += !b.escudo; }
-        r.bichos = bichos; estado = "procurando o minimapa"; return r;
+        r.bichos = bichos; estado = "procurando o lugar no mapa"; return r;
     }
     r.eu = *lugar;
-    ler_gente(q, t, r);
-    if (!janela) return Leitura{};
+    if (!velho) { ler_gente(q, t, r); if (!janela) return Leitura{}; }
     ver_onda(q, t, r);
-    ver_muros(q, t);
+    if (!velho) ver_muros(q, t);
     for (auto &[c, m] : muros) if (m.vezes > 1) r.muros.push_back({c, m.nasceu, m.visto});
     estado = "lendo";
     return r;

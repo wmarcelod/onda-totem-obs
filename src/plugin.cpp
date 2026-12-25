@@ -11,7 +11,8 @@
 #include <random>
 #include <set>
 #include <thread>
-#include "obs_min.h"
+#include "nucleo.h"
+#include "versao.h"
 #include "avisos.h"
 #include "onda.h"
 
@@ -35,7 +36,7 @@ struct Correio {
         URL_COMPONENTS c{}; c.dwStructSize = sizeof c; c.lpszHostName = host; c.dwHostNameLength = 255; c.lpszUrlPath = cam; c.dwUrlPathLength = 511;
         if (!WinHttpCrackUrl(u.c_str(), 0, 0, &c)) return false;
         seguro = c.nScheme == INTERNET_SCHEME_HTTPS; caminho = cam;
-        sessao = WinHttpOpen(L"onda-totem-obs/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+        sessao = WinHttpOpen(L"onda-totem-obs/" VERSAO_TEXTO, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
         if (sessao) WinHttpSetTimeouts(sessao, 2000, 2000, 2000, 2000), ligacao = WinHttpConnect(sessao, host, c.nPort, 0);
         return ligacao != nullptr;
     }
@@ -108,6 +109,7 @@ struct Filtro {
     std::vector<RECT> partes;                        // depois de achadas, so a janela do jogo, o minimapa e o que os avisos olham sao copiados
     bool quer_tudo = false, veio_tudo = false; std::atomic<bool> diz[AVISOS]; Voz voz;
     std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_avisos, estado_site, codigo, endereco;
+    std::atomic<double> perto_em{-1e9};              // quando leu um totem por perto pela ultima vez
     Mapa mapa; std::thread leitor, carteiro;
 
     explicit Filtro(obs_source_t *f) : fonte(f), leitor([this] { ler(); }), carteiro([this] { entregar(); }) {}
@@ -162,13 +164,14 @@ struct Filtro {
             if (avisar) for (Aviso a : avisos.ver(q, t, inteiro, r.bichos > 1)) if (diz[a]) voz.diga(DITOS[a].fala), blog(LOG_NORMAL, "[onda-totem] aviso: %s", DITOS[a].chave);
 
             onde.clear();
-            if (visao.janela && visao.canto_mapa) {
-                auto &j = *visao.janela; LONG mx = (*visao.canto_mapa)[0], my = (*visao.canto_mapa)[1];
-                onde = {{(LONG)j.x, (LONG)j.y, (LONG)std::min<double>(lw, j.x + j.w + 1), (LONG)std::min<double>(lh, j.y + j.h + 1)}, {mx, my, std::min<LONG>(lw, mx + 110), std::min<LONG>(lh, my + 112)}};
+            if (visao.janela && (visao.canto_mapa || visao.sem_mapa())) {
+                auto &j = *visao.janela; onde = {{(LONG)j.x, (LONG)j.y, (LONG)std::min<double>(lw, j.x + j.w + 1), (LONG)std::min<double>(lh, j.y + j.h + 1)}};
+                if (visao.canto_mapa) { LONG mx = (*visao.canto_mapa)[0], my = (*visao.canto_mapa)[1]; onde.push_back({mx, my, std::min<LONG>(lw, mx + 110), std::min<LONG>(lh, my + 112)}); }
                 if (avisar) for (auto &[x, y, l, a] : avisos.areas()) onde.push_back({std::max(0, x), std::max(0, y), std::min(lw, x + l), std::min(lh, y + a)});
             }
             std::string e = visao.estado != "lendo" ? visao.estado : !painel.perto(visao.mapa) ? "sem totem por perto"
                 : !painel.proxima(t) ? "lendo; falta ver duas ondas do totem na tela" : "lendo a onda e " + std::to_string(painel.gente.size()) + " da party";
+            if (visao.estado == "lendo" && painel.perto(visao.mapa)) perto_em = agora();
             if (e != dito) blog(LOG_NORMAL, "[onda-totem] %s", (dito = e).c_str());
             std::lock_guard l(t_foto); estado_leitura = e; estado_avisos = avisar ? avisos.estado() : "desligados"; if (r.eu) foto = painel;
         }
@@ -183,7 +186,7 @@ struct Filtro {
             { std::unique_lock l(tranca); if (chegou.wait_for(l, std::chrono::milliseconds(folga > 0 ? (int)(folga * 1000) : (int)(RITMO * 1000)), [&] { return sair.load(); })) break; }
             folga = 0; std::optional<Painel> p; { std::lock_guard l(t_foto); p = foto; cod = codigo; url = endereco; }
             std::string e; double t = agora();
-            if (cod.empty()) e = "falta o código";
+            if (cod.empty()) e = "falta o código ou o nome da sala";
             else if (!c.abrir(url.empty() ? SITE : url)) e = "endereço inválido";
             else if (!p || t - p->t_leitura > VELHA || !p->perto(mapa) || !p->proxima(t)) { fim(cod); e = "esperando a leitura da imagem"; }
             else {
@@ -196,7 +199,7 @@ struct Filtro {
                     st = c.mandar(cod, corpo); if (st == 200) no_ar = true, antes = agora_, mandado = t; e = "enviando";
                 }
                 if (st == 401) e = "o site recusou o código", folga = 30; else if (st == 409) e = "este código já está em uso em outro lugar", folga = 5;
-                else if (st == 410) c.amostras.clear(); else if (st == 429) folga = 1; else if (st != 200) e = st ? "o site respondeu " + std::to_string(st) : "sem resposta do site", folga = 3;
+                else if (st == 410) c.amostras.clear(); else if (st == 429) folga = 1; else if (st == 423) e = "a sala já tem 12 pessoas transmitindo", folga = 10; else if (st != 200) e = st ? "o site respondeu " + std::to_string(st) : "sem resposta do site", folga = 3;
             }
             if (e != dito) blog(LOG_NORMAL, "[onda-totem] site: %s", (dito = e).c_str());
             std::lock_guard l(t_foto); estado_site = e; nomes = c.nomes;
@@ -211,32 +214,26 @@ static void configurar(void *d, obs_data_t *s) {
     for (int i = 0; i < AVISOS; i++) f->diz[i] = obs_data_get_bool(s, DITOS[i].chave);
     std::lock_guard l(f->t_foto); f->codigo = limpo; f->endereco = obs_data_get_string(s, "endereco");
 }
-static bool ouvir(obs_properties_t *, obs_property_t *, void *d) { ((Filtro *)d)->voz.diga(L"Os avisos saem assim"); return false; }
-static bool atualizar(obs_properties_t *p, obs_property_t *, void *d) { obs_property_set_description(obs_properties_get(p, "estado"), ((Filtro *)d)->estado().c_str()); return true; }
-
-extern "C" __declspec(dllexport) void obs_module_set_pointer(obs_module_t *) {}
-extern "C" __declspec(dllexport) uint32_t obs_module_ver() { return 28u << 24; }
-extern "C" __declspec(dllexport) const char *obs_module_name() { return "Onda do totem"; }
-extern "C" __declspec(dllexport) const char *obs_module_description() { return "Mostra no site quem da party vai tomar o dano da onda do totem, pela imagem do jogo."; }
-extern "C" __declspec(dllexport) bool obs_module_load() {
-    static obs_source_info i{};
-    i.id = "onda_totem"; i.type = TIPO_FILTRO; i.output_flags = SAIDA_VIDEO;
-    i.get_name = [](void *) { return "Onda do totem"; };
-    i.create = [](obs_data_t *s, obs_source_t *f) -> void * { auto n = new Filtro(f); configurar(n, s); return n; };
-    i.destroy = [](void *d) { delete (Filtro *)d; };
-    i.update = configurar;
-    i.get_defaults = [](obs_data_t *s) { obs_data_set_default_string(s, "endereco", SITE); for (auto &a : DITOS) obs_data_set_default_bool(s, a.chave, true); };
-    i.get_properties = [](void *d) {
+static const Nucleo NUCLEO = {
+    sizeof(Nucleo), VERSAO_NUMERO,
+    [](obs_data_t *s, obs_source_t *f) -> void * { auto n = new Filtro(f); configurar(n, s); return n; },
+    [](void *d) { delete (Filtro *)d; },
+    configurar,
+    [](obs_data_t *s) { obs_data_set_default_string(s, "endereco", SITE); for (auto &a : DITOS) obs_data_set_default_bool(s, a.chave, true); },
+    [](void *d, Toque toque) {
         auto p = obs_properties_create();
-        obs_properties_add_text(p, "codigo", "Código", TEXTO_SENHA);
+        obs_properties_add_text(p, "codigo", "Código ou nome da sala", TEXTO_SENHA);
         for (auto &a : DITOS) obs_properties_add_bool(p, a.chave, a.opcao);
-        obs_properties_add_button(p, "ouvir", "Ouvir a voz dos avisos", ouvir);
+        obs_properties_add_button(p, "ouvir", "Ouvir a voz dos avisos", toque);
         obs_properties_add_text(p, "estado", d ? ((Filtro *)d)->estado().c_str() : "", TEXTO_AVISO);
-        obs_properties_add_button(p, "atualizar", "Atualizar o estado", atualizar);
+        obs_properties_add_button(p, "atualizar", "Atualizar o estado", toque);
         return p;
-    };
-    i.video_render = [](void *d, gs_effect_t *) { ((Filtro *)d)->quadro(); obs_source_skip_video_filter(((Filtro *)d)->fonte); };
-    obs_register_source_s(&i, sizeof i);
-    blog(LOG_NORMAL, "[onda-totem] carregado");
-    return true;
-}
+    },
+    [](void *d, obs_properties_t *p, const char *qual) {
+        if (!strcmp(qual, "ouvir")) return ((Filtro *)d)->voz.diga(L"Os avisos saem assim"), false;
+        obs_property_set_description(obs_properties_get(p, "estado"), ((Filtro *)d)->estado().c_str()); return true;
+    },
+    [](void *d) { ((Filtro *)d)->quadro(); },
+    [](void *d) { return agora() - ((Filtro *)d)->perto_em < 60; },
+};
+extern "C" __declspec(dllexport) const Nucleo *onda_totem_nucleo() { return &NUCLEO; }
