@@ -61,12 +61,18 @@ embaixo do seu nome, só para quem liga **Avisar se acabar amuleto, anel ou boos
 - Vale enquanto o filtro está enviando, isto é, perto de um totem.
 - Para não enviar isso, desmarque **Avisar no site se acabar amuleto, anel ou boost de XP** no filtro.
 
+## Vida e mana da party
+
+Com o painel **Party List** aberto no jogo, o filtro lê a vida e a mana de cada um e a página mostra as duas barras. As suas saem das
+barras do próprio cliente. Sem o painel, a página mostra só a vida de quem está na tela. O nível e a vocação não vêm do vídeo: o site procura os nomes
+na lista pública de quem está online no jogo e, se um nome foi lido com uma letra trocada, corrige.
+
 ## O que é enviado
 
 Com um totem por perto: a hora da próxima onda, os **nomes das pessoas da sua party** que aparecem na tela,
-de que lados cada uma toma o dano, um desenho de 17 x 13 casas em volta de você, com paredes e magic walls, e se
+de que lados cada uma toma o dano, a vida e a mana de cada uma, em porcentagem, um desenho de 17 x 13 casas em volta de você, com paredes e magic walls, e se
 acabou o seu amuleto, o seu anel ou o seu boost de XP.
-**A página é pública**: quem abrir o site vê esses nomes enquanto você envia. Vídeo, imagem, conversa e
+**A página é pública**: quem abrir o site vê esses nomes, a vida, a mana, o nível e a vocação enquanto você envia. Vídeo, imagem, conversa e
 coordenadas do mapa não saem do seu computador. Para parar, desligue o filtro.
 
 No andar de cima, que não tem totem, o filtro envia só que a pessoa está em outro andar: ela não toma o dano e o site não apita por ela.
@@ -83,7 +89,7 @@ Medido com vídeos de uma hunt, com dois OBS lendo ao mesmo tempo telas de duas 
 
 "Sem resposta" é, na maioria, quem não estava naquela tela: quanto mais gente da party usa, menos sobra. Parte dos vídeos também serviu para
 ajustar a leitura, então espere um pouco menos que isso. A versão 1.0.0 já foi usada com o jogo aberto, por duas pessoas; a troca de
-andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. A 1.2.0, que aceita qualquer zoom do minimapa, e a 1.3.0 também. Ainda falta testar em outras resoluções. Não confie só nele.
+andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. A 1.2.0, que aceita qualquer zoom do minimapa, a 1.3.0 e a 1.4.0 também. Ainda falta testar em outras resoluções. Não confie só nele.
 
 ## Compilar
 

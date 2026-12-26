@@ -7,14 +7,16 @@
 #include <fcntl.h>
 #include <io.h>
 
+// tambem a vida e a mana (v), do painel da party e das minhas barras
 int main(int argc, char **argv) {
     if (argc < 4) return 1;
     int w = atoi(argv[1]), h = atoi(argv[2]); double fps = atof(argv[3]), t0 = argc > 4 ? atof(argv[4]) : 0;
     _setmode(0, _O_BINARY);
-    std::vector<uint8_t> b((size_t)w * h * 4); Visao v; Painel painel; long n = 0; double gasto = 0, pior = 0;
+    std::vector<uint8_t> b((size_t)w * h * 4); Visao v; Painel painel; Avisos avisos; Lista lista; long n = 0; double gasto = 0, pior = 0;
     for (; fread(b.data(), 1, b.size(), stdin) == b.size(); n++) {
         auto a = std::chrono::steady_clock::now();
         double t = t0 + n / fps; Leitura r = v.ler({b.data(), w, h, w * 4}, t); painel.somar(r, v.mapa);
+        const Quadro q{b.data(), w, h, w * 4}; avisos.ver(q, t, true, r.bichos > 1); lista.ver(q, t, true, avisos.inventario, v.fonte, v.sabidos); painel.somar(lista, t); v.sabidos = lista.nomes();
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); gasto += ms;
         if (r.eu) pior = std::max(pior, ms);
         if (!v.relato.empty()) { fprintf(stderr, "%.2f %s", t, v.relato.c_str()); v.relato.clear(); }
@@ -34,6 +36,11 @@ int main(int argc, char **argv) {
         if (auto o = painel.proxima(t)) {
             printf(",\"prox\":[%.3f,%d],\"h\":{", o->t, o->lado); bool k = false;
             for (auto &p : painel.gente) if (p.visto == t) { printf("%s\"%s\":%d", k ? "," : "", p.nome.c_str(), painel.lados(p.casa, v.mapa, *o)); k = true; }
+            printf("}");
+        }
+        if (!lista.gente.empty() || painel.minha.vida >= 0) {
+            printf(",\"v\":{\"\":[%d,%d]", painel.minha.vida, painel.minha.mana);
+            for (auto &p : lista.gente) printf(",\"%s%s\":[%d,%d]", p.nome.c_str(), p.cortado ? "..." : "", p.v.vida, p.v.mana);
             printf("}");
         }
         printf("}\n");

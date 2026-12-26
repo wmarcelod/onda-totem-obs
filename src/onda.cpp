@@ -17,7 +17,7 @@ void Painel::somar(const Leitura &r, const Mapa &mapa) {
         auto igual = std::find_if(gente.begin(), gente.end(), [&](const Membro &m) {
             return p.eu ? m.eu : !m.eu && parecidos(m.nome, p.nome); });
         if (igual == gente.end()) igual = gente.insert(p.eu ? gente.begin() : gente.end(), Membro{});
-        *igual = {p.nome, p.casa, r.t, p.eu};
+        *igual = {p.nome, p.casa, r.t, p.eu, p.vida};
     }
     // um nome lido torto antes nao fica como outra pessoa
     for (auto &p : r.gente) if (!p.nome.empty()) gente.erase(std::remove_if(gente.begin(), gente.end(), [&](const Membro &m) {
@@ -86,14 +86,25 @@ std::string Painel::corpo(double agora, const Mapa &mapa, double dif, double err
         t += totem ? 'T' : muro_certo(c, o->t) ? 'M' : muro_deve(c, agora) ? 'm' : mapa.segura(c) ? '#' : '.';
         r += "0123456789abcdef"[lados(c, mapa, *o)];
     }
+    std::vector<bool> usado(lista.size());
+    auto na_lista = [&](const std::string &n) {
+        for (int k = 0; k < 2; k++) for (size_t i = 0; i < lista.size(); i++) if (auto &l = lista[i]; !usado[i] && (k ? l.cortado ? n.compare(0, l.nome.size(), l.nome) == 0 : parecidos(l.nome, n) : l.nome == n)) return (int)i;
+        return -1;
+    };
+    auto barras = [](const Vida &v) { return (v.vida < 0 ? "" : ",\"hp\":" + std::to_string(v.vida)) + (v.mana < 0 ? "" : ",\"mp\":" + std::to_string(v.mana)); };
     for (auto &m : gente) {
         if (m.nome.empty() || std::count(p.begin(), p.end(), '{') >= 12) continue;
         int x = m.casa[0] - (*eu)[0] + VX, y = m.casa[1] - (*eu)[1] + VY; bool vejo = agora - m.visto < NA_TELA + (m.eu ? 2 : 0);
         bool cabe = vejo && x >= 0 && y >= 0 && x <= 2 * VX && y <= 2 * VY;
+        Vida v{agora - m.visto < 2 ? m.vida : -1, -1};       // sem o painel, a barra em cima da cabeca ainda diz a vida
+        if (m.eu) { if (minha.vida >= 0) v = minha; } else if (int i = na_lista(m.nome); i >= 0) v = lista[i].v, usado[i] = true;
         p += std::string(p.empty() ? "" : ",") + "{\"v\":\"?\",\"n\":\"" + m.nome.substr(0, 30) + "\",\"h\":" + (vejo ? std::to_string(lados(m.casa, mapa, *o)) : "null")
             + (vejo ? ",\"w\":" + std::to_string(protegido(m.casa, mapa, *o)) : "")
-            + (desenha ? ",\"p\":" + (cabe ? std::to_string(y * (2 * VX + 1) + x) : "null") : "") + "}";
+            + (desenha ? ",\"p\":" + (cabe ? std::to_string(y * (2 * VX + 1) + x) : "null") : "") + barras(v) + "}";
     }
+    // quem esta na party e fora da tela: so o painel sabe
+    for (size_t i = 0; i < lista.size(); i++) if (auto &l = lista[i]; !usado[i] && l.firme && std::count(p.begin(), p.end(), '{') < 12)
+        p += std::string(p.empty() ? "" : ",") + "{\"v\":\"?\",\"n\":\"" + l.nome.substr(0, 27) + (l.cortado ? "..." : "") + "\",\"h\":null" + (desenha ? ",\"p\":null" : "") + barras(l.v) + "}";
     return "{\"id\":\"" + id + "\",\"rank\":0,\"at\":" + no_site(o->t) + ",\"side\":" + std::to_string(o->lado) + ",\"seen\":" + no_site(t_leitura)
         + ",\"error\":" + std::to_string(std::min(2900, (int)std::lround(o->incerteza_ms + erro + 40))) + ",\"people\":[" + p + "],\"map\":"
         + (desenha ? "{\"w\":" + std::to_string(2 * VX + 1) + ",\"t\":\"" + t + "\",\"r\":\"" + r + "\"}" : "null") + ",\"others\":null}";

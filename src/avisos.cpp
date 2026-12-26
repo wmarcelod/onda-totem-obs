@@ -16,7 +16,7 @@ Avisos::Modelo Avisos::abrir(const char *h, int l, int a, int cores) {
     if (cores == 3) {                                // uns pontos bem azuis e outros bem vermelhos dizem depressa onde nao pode ser
         std::vector<std::pair<float, int>> z; for (int i = 0; i < l * a; i++) z.push_back({m.v[i * 3 + 2] - m.v[i * 3], i});
         std::sort(z.begin(), z.end());
-        for (int k = 0; k < 3; k++) for (auto &[v, i] : {z[(size_t)k * l * a / 12], z[z.size() - 1 - k * 5]}) m.pontos.push_back({i % l, i / l, v * .3f});
+        for (int k = 0; k < 3; k++) for (auto &[v, i] : {z[(size_t)k * l * a / 12], z[z.size() - 1 - k * 5]}) if (std::abs(v) > 40) m.pontos.push_back({i % l, i / l, v * .3f});
     }
     double s = 0, q = 0; for (float v : m.v) s += v; s /= m.v.size(); for (float &v : m.v) v -= (float)s, q += v * v;
     q = std::sqrt(q); for (float &v : m.v) v /= (float)q;
@@ -39,12 +39,12 @@ double Avisos::Modelo::nota(const Quadro &q, int x, int y) const {
     qq -= s * s / v.size(); return qq < 1 ? 0 : ab / std::sqrt(qq);
 }
 
-std::vector<std::array<int, 2>> Avisos::procurar(const Quadro &q, const Modelo &m) const {
+std::vector<std::array<int, 2>> Avisos::procurar(const Quadro &q, const Modelo &m, double achei) {
     std::vector<std::array<int, 2>> r;
     for (int y = 0; y + m.a <= q.h; y++) for (int x = 0; x + m.l <= q.w; x++) {
         bool pode = true;
         for (auto &k : m.pontos) { const uint8_t *p = q.em(x + k.x, y + k.y); float v = (float)p[2] - p[0]; if (k.v < 0 ? v > k.v : v < k.v) { pode = false; break; } }
-        if (!pode || m.nota(q, x, y) < ACHEI) continue;
+        if (!pode || m.nota(q, x, y) < achei) continue;
         int bx = x, by = y; double b = 0;            // o melhor ponto em volta
         for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) if (double v = m.nota(q, x + i, y + j); v > b) b = v, bx = x + i, by = y + j;
         if (std::none_of(r.begin(), r.end(), [&](auto &o) { return std::abs(o[0] - bx) < m.l && std::abs(o[1] - by) < m.a; })) r.push_back({bx, by});
@@ -66,8 +66,8 @@ void Avisos::ver(const Quadro &q, double t, bool inteiro, bool lutando) {
     if (lutando) { if (t - t_luta > LUTA) t_entrou = t; t_luta = t; }
     if (inteiro && quer_inteiro(t)) {
         t_procura = t;
-        if (!inventario) if (auto v = procurar(q, loja); !v.empty()) inventario = v[0], t_inventario = t;
-        for (auto &b : procurar(q, botao)) if (std::none_of(botoes.begin(), botoes.end(), [&](auto &o) { return std::abs(o[0] - b[0]) < 4 && std::abs(o[1] - b[1]) < 4; }) && botoes.size() < 4) botoes.push_back(b);
+        if (!inventario) if (auto v = procurar(q, loja, ACHEI); !v.empty()) inventario = v[0], t_inventario = t;
+        for (auto &b : procurar(q, botao, ACHEI)) if (std::none_of(botoes.begin(), botoes.end(), [&](auto &o) { return std::abs(o[0] - b[0]) < 4 && std::abs(o[1] - b[1]) < 4; }) && botoes.size() < 4) botoes.push_back(b);
     }
     if (t - t_olhou < .45) return;
     t_olhou = t; const bool luta = t - t_luta < LUTA && t - t_entrou > FIRME;

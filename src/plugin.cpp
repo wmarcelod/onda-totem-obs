@@ -83,7 +83,7 @@ struct Filtro {
     std::mutex tranca; std::condition_variable chegou; std::vector<uint8_t> novo; int nw = 0, nh = 0; double nt = 0; bool tem = false; std::atomic<bool> sair{false};
     std::vector<RECT> partes;                        // depois de achadas, so a janela do jogo, o minimapa e o que os avisos olham sao copiados
     bool quer_tudo = false, veio_tudo = false; std::atomic<bool> avisar{true};
-    std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_avisos, estado_site, codigo, endereco, pagina; int faltas = 0; double mudou = -1e9;      // `mudou`: a hora da ultima tecla no nome ou no codigo
+    std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_vida, estado_avisos, estado_site, codigo, endereco, pagina; int faltas = 0; double mudou = -1e9;      // `mudou`: a hora da ultima tecla no nome ou no codigo
     std::atomic<double> perto_em{-1e9};              // quando leu um totem por perto pela ultima vez
     Mapa mapa; std::thread leitor, carteiro;
 
@@ -126,17 +126,19 @@ struct Filtro {
 
     void ler() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        Visao visao; Painel painel; Avisos avisos; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito; int falta = 0;
+        Visao visao; Painel painel; Avisos avisos; Lista lista; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito; int falta = 0;
         while (true) {
             int lw, lh; double t; bool inteiro; const bool avisa = avisar;
             {
-                std::unique_lock l(tranca); partes = onde; quer_tudo = avisa && avisos.quer_inteiro(agora()); chegou.wait(l, [&] { return tem || sair; }); if (sair) return;
+                std::unique_lock l(tranca); partes = onde; quer_tudo = avisos.quer_inteiro(agora()) || lista.quer_inteiro(agora()); chegou.wait(l, [&] { return tem || sair; }); if (sair) return;
                 meu.swap(novo); lw = nw; lh = nh; t = nt; inteiro = veio_tudo; tem = false;
             }
             { std::lock_guard l(t_foto); visao.sabidos = nomes; }
+            visao.sabidos.merge(lista.nomes());      // no painel nada cobre o nome
             const Quadro q{meu.data(), lw, lh, lw * 4}; Leitura r = visao.ler(q, t); painel.somar(r, visao.mapa); visao.relato.clear();
             if (r.onda) blog(LOG_NORMAL, "[onda-totem] onda vista: lado %d, %d casas, %.2f s", r.onda->lado, r.onda->casas, std::fmod(r.onda->t - r.onda->lado * 6, 24));
-            if (avisa) avisos.ver(q, t, inteiro, r.bichos > 1);
+            avisos.ver(q, t, inteiro, r.bichos > 1);
+            lista.ver(q, t, inteiro, avisos.inventario, visao.fonte, visao.sabidos); painel.somar(lista, t);
             const int f = avisa ? avisos.faltas(t) : 0;
             if (f != falta) falta = f, blog(LOG_NORMAL, "[onda-totem] acabou:%s%s%s", f & FALTA_AMULETO ? " amuleto" : "", f & FALTA_ANEL ? " anel" : "", f & FALTA_BOOST ? " boost" : "");
 
@@ -144,13 +146,14 @@ struct Filtro {
             if (visao.janela && (visao.canto_mapa || visao.sem_mapa())) {
                 auto &j = *visao.janela; onde = {{(LONG)j.x, (LONG)j.y, (LONG)std::min<double>(lw, j.x + j.w + 1), (LONG)std::min<double>(lh, j.y + j.h + 1)}};
                 if (visao.canto_mapa) { LONG mx = (*visao.canto_mapa)[0], my = (*visao.canto_mapa)[1]; onde.push_back({mx, my, std::min<LONG>(lw, mx + 110), std::min<LONG>(lh, my + 112)}); }
-                if (avisa) for (auto &[x, y, l, a] : avisos.areas()) onde.push_back({std::max(0, x), std::max(0, y), std::min(lw, x + l), std::min(lh, y + a)});
+                auto mais = avisos.areas(); for (auto &k : lista.areas()) mais.push_back(k);
+                for (auto &[x, y, l, a] : mais) onde.push_back({std::max(0, x), std::max(0, y), std::min(lw, x + l), std::min(lh, y + a)});
             }
             std::string e = visao.estado != "lendo" ? visao.estado : !painel.perto(visao.mapa) ? "sem totem por perto"
                 : !painel.proxima(t) ? "lendo; falta ver duas ondas do totem na tela" : "lendo a onda e " + std::to_string(painel.gente.size()) + " da party";
             if (visao.estado == "lendo" && painel.perto(visao.mapa)) perto_em = agora();
             if (e != dito) blog(LOG_NORMAL, "[onda-totem] %s", (dito = e).c_str());
-            std::lock_guard l(t_foto); estado_leitura = e; estado_avisos = avisa ? avisos.estado() : "desligados"; faltas = f; if (r.eu) foto = painel;
+            std::lock_guard l(t_foto); estado_leitura = e; estado_vida = lista.estado(); estado_avisos = avisa ? avisos.estado() : "desligados"; faltas = f; if (r.eu) foto = painel;
         }
     }
 
@@ -188,7 +191,7 @@ struct Filtro {
         }
         fim(cod);
     }
-    std::string estado() { std::lock_guard l(t_foto); return "Página: " + pagina + "\nImagem: " + estado_leitura + "\nAvisos: " + estado_avisos + "\nSite: " + estado_site; }
+    std::string estado() { std::lock_guard l(t_foto); return "Página: " + pagina + "\nImagem: " + estado_leitura + "\nVida e mana: " + estado_vida + "\nAvisos: " + estado_avisos + "\nSite: " + estado_site; }
 };
 
 // O nome da sala como o site entende: 3 a 24 letras sem acento, numeros ou hifen. Serve tambem o endereco inteiro, colado.
