@@ -89,7 +89,7 @@ Medido com vídeos de uma hunt, com dois OBS lendo ao mesmo tempo telas de duas 
 
 "Sem resposta" é, na maioria, quem não estava naquela tela: quanto mais gente da party usa, menos sobra. Parte dos vídeos também serviu para
 ajustar a leitura, então espere um pouco menos que isso. A versão 1.0.0 já foi usada com o jogo aberto, por duas pessoas; a troca de
-andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. A 1.2.0, que aceita qualquer zoom do minimapa, a 1.3.0 e a 1.4.0 também. Ainda falta testar em outras resoluções. Não confie só nele.
+andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. A 1.2.0, que aceita qualquer zoom do minimapa, a 1.3.0, a 1.4.0 e a 1.4.1 também. Ainda falta testar em outras resoluções. Não confie só nele.
 
 ## Compilar
 

@@ -141,6 +141,7 @@ void Lista::ver_painel(const Quadro &q, double t, const Fonte &fonte, const std:
         bool firme = !n.empty();
         if (!firme) {
             m = .6; for (int dy : {0, -1, 1}) if (m < .85 && ny > 1 && tinta(q, bx, ny + dy, s)) if (auto [k, v] = soletrar(s, fonte); v > m) m = v, n = k;
+            if (mana < 0) n.clear();                      // sem barra de mana e um bicho da Battle List, que pode estar logo embaixo
             if (!n.empty()) {
                 Voto &v = votos[n]; if (v.n < CONFIRMA && t - v.desde > 60) v = {0, t};      // tres vezes em um minuto; um erro raro nao se junta
                 v.n++; firme = v.n >= CONFIRMA;

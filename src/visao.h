@@ -127,7 +127,7 @@ public:
     std::map<std::string, int> votos; std::map<std::string, double> lido_em; double t_meu = -1e9; std::array<int, 2> ajuste{}; int sem_nome = 0, lw = 0, lh = 0;
     struct Visto { double x = 0, y = 0, t = -1e9; int dx = 0, dy = 0; }; std::map<std::string, Visto> vistos;
     // magic walls
-    struct MuroVisto { double nasceu, visto; int vezes; double falta = 0, olhei = -1e9; }; std::map<Casa, MuroVisto> muros; double t_muros = -1e9; std::map<Casa, double> sem_muro;
+    struct MuroVisto { double nasceu, visto; int vezes, vazias = 0; double falta = 0, olhei = -1e9; }; std::map<Casa, MuroVisto> muros; struct Sumiu { double t, nasceu; }; std::map<Casa, Sumiu> sumiu; double t_muros = -1e9; std::map<Casa, double> sem_muro;
     // onda
     struct Rosa { double t; std::map<Casa, float> v; }; std::deque<Rosa> rosas; double t_onda = -1e9;
 };

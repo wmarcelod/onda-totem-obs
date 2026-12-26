@@ -767,6 +767,7 @@ void Visao::ver_muros(const Quadro &q, double t) {
     const int P = MURO_LADO / 2, W = 17 * P, H = 13 * P;                 // amostras por casa; uma casa de sobra em volta
     const double tw = janela->w / 15, th = janela->h / 11;
     std::vector<float> cor[2]; for (auto &c : cor) c.assign((size_t)W * H, 0);
+    std::vector<char> visivel((size_t)W * H, 0);
     for (int j = 0; j < H; j++) for (int i = 0; i < W; i++) {
         int s[3] = {0, 0, 0}, n = 0;
         for (int b = 0; b < 3; b++) for (int a = 0; a < 3; a++) {
@@ -774,6 +775,7 @@ void Visao::ver_muros(const Quadro &q, double t) {
             if (x < janela->x || y < janela->y || x >= janela->x + janela->w || y >= janela->y + janela->h) continue;
             const uint8_t *p = q.em(x, y); for (int k = 0; k < 3; k++) s[k] += p[k]; n++;
         }
+        visivel[(size_t)j * W + i] = n == 9;
         if (n) cor[0][(size_t)j * W + i] = std::max(0.f, (float)(std::min(s[1], s[2]) - s[0]) / n), cor[1][(size_t)j * W + i] = std::max(0.f, (float)(s[0] - s[2]) / n);
     }
     const int N = MURO_LADO * MURO_LADO;
@@ -792,16 +794,26 @@ void Visao::ver_muros(const Quadro &q, double t) {
             }
         }
         auto &antes = sem_muro[c]; auto v = muros.find(c);
+        // so uma casa inteira na tela diz que nao ha parede; com ela de pe a nota quase nunca cai de .40, e sem ela fica ate .30
+        bool inteira = true; for (int j = P; j < MURO_LADO; j++) for (int i = P; i < MURO_LADO; i++) inteira &= visivel[(size_t)(y * P + j) * W + x * P + i] != 0;
+        const bool vazia = inteira && nota < .35;
         // de verdade da .72 a .97; os efeitos da luta chegam a .71 por um instante
         if (nota > (v == muros.end() || v->second.vezes < 2 ? .74 : .55)) {
-            if (v == muros.end()) v = muros.insert({c, {t - antes < 1 ? t : -1, t, 0}}).first;       // vi a casa vazia ha pouco: nasceu agora
-            auto &m = v->second; m.visto = m.falta = m.olhei = t;
+            if (v == muros.end()) {
+                double nasceu = t - antes < 1 ? t : -1;                   // vi a casa vazia ha pouco: nasceu agora
+                // tampada por um instante: e a mesma, com a idade que tinha
+                if (auto s = sumiu.find(c); s != sumiu.end() && t - s->second.t < 1.5 && (s->second.nasceu < 0 || s->second.t - s->second.nasceu < 15.5)) nasceu = s->second.nasceu;
+                v = muros.insert({c, {nasceu, t, 0}}).first;
+            }
+            auto &m = v->second; m.visto = m.falta = m.olhei = t; m.vazias = 0;
             if (t - m.nasceu > 24) m.nasceu = -1;                         // outra no lugar da que acabou
             m.vezes += nota > .85 ? 2 : 1;                                // bem nitida: uma vez basta
-        } else if (v != muros.end()) {                                    // some so depois de 1,2 s seguidos sem ela, com a casa na tela
-            auto &m = v->second; if (t - m.olhei > .6) m.falta = t;
-            m.olhei = t; if (t - m.falta > 1.2) muros.erase(v), antes = t;
-        } else antes = t;
+        } else if (v != muros.end()) {                                    // some com tres leituras seguidas da casa vazia, ou 1,2 s sem ela na duvida
+            if (!inteira) continue;
+            auto &m = v->second; if (t - m.olhei > .6) m.falta = t, m.vazias = 0;
+            m.olhei = t; m.vazias = vazia ? m.vazias + 1 : 0;
+            if (m.vazias >= 3 || t - m.falta > 1.2) sumiu[c] = {t, m.nasceu}, muros.erase(v), antes = t;
+        } else if (vazia) antes = t;
     }
     for (auto i = muros.begin(); i != muros.end();) i = t - i->second.visto > 24 ? muros.erase(i) : std::next(i);
 }

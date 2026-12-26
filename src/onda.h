@@ -12,6 +12,7 @@ public:
     void somar(const Lista &l, double t) { lista = l.gente; minha = t - l.t_eu < 3 ? l.eu : Vida{}; }
     std::optional<Proxima> proxima(double agora) const;                             // nada enquanto a onda nao foi vista
     bool muro_deve(const Casa &c, double t) const;                                  // o mais provavel: ela dura de 16 a 24 s
+    bool muro_vale(const Casa &c, double t) const;          // da para contar com ela na onda
     bool muro_certo(const Casa &c, double t) const;
     int lados(const Casa &c, const Mapa &mapa, const Proxima &o) const;             // bit 0 norte, 1 leste, 2 sul, 3 oeste
     int protegido(const Casa &c, const Mapa &mapa, const Proxima &o) const;         // os lados que so nao pegam por uma magic wall que estou vendo

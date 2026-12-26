@@ -53,10 +53,17 @@ bool Painel::muro_certo(const Casa &c, double t) const {
     double n = m->second.nasceu; return t < (n < 0 ? m->second.visto + VISTO_CERTO : n + MURO - FOLGA);
 }
 
+// Se da para contar com ela na onda: na duvida a pessoa e avisada. Uma que ja estava de pe conta enquanto continua a ser vista.
+bool Painel::muro_vale(const Casa &c, double t) const {
+    auto m = muros.find(c); if (m == muros.end()) return false;
+    double n = m->second.nasceu, v = m->second.visto;
+    return n < 0 ? t_leitura - v < VISTO_CERTO && t < v + PERIODO + .5 : t < n + MURO - FOLGA;
+}
+
 int Painel::lados(const Casa &c, const Mapa &mapa, const Proxima &o) const {
     int r = 0;
     for (int k = 0; k < 4; k++) {
-        std::set<Casa> de_pe; for (auto &[p, m] : muros) if (muro_deve(p, o.t + k * PERIODO)) de_pe.insert(p);
+        std::set<Casa> de_pe; for (auto &[p, m] : muros) if (muro_vale(p, o.t + k * PERIODO)) de_pe.insert(p);
         int l = (o.lado + k) % 4; if (mapa.pega(c, l, de_pe)) r |= 1 << l;
     }
     return r;
