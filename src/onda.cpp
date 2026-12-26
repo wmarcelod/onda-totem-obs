@@ -3,7 +3,7 @@
 #include <cmath>
 
 static const double PERIODO = 6, VOLTA = 24;
-static const double MURO = 16, MURO_MAX = 24, FOLGA = .4, VISTO_CERTO = 3, VISTO_DEVE = 8;    // segundos: quanto dura uma magic wall e quanto vale te-la visto
+static const double MURO = 16, MURO_MAX = 24, FOLGA = 1.2, VISTO_CERTO = 3, VISTO_DEVE = 8;    // segundos: quanto dura uma magic wall e quanto vale te-la visto. FOLGA: a onda chega ate .45 s depois da conta, e quem anda nota a parede ate .7 s depois
 static const double NA_TELA = .6, LEMBRA = 120;      // sem ver a pessoa por isto, a casa dela nao vale mais; e ela sai da lista
 static const int VX = 8, VY = 6;                     // o desenho: 17 x 13 casas em volta de mim
 
@@ -50,14 +50,15 @@ bool Painel::muro_deve(const Casa &c, double t) const {
 }
 bool Painel::muro_certo(const Casa &c, double t) const {
     auto m = muros.find(c); if (m == muros.end()) return false;
-    double n = m->second.nasceu; return t < (n < 0 ? m->second.visto + VISTO_CERTO : n + MURO - FOLGA);
+    double n = m->second.nasceu, v = m->second.visto; return t < (n < 0 ? v + VISTO_CERTO : n + MURO - FOLGA) && t_leitura - v < VISTO_CERTO;
 }
 
-// Se da para contar com ela na onda: na duvida a pessoa e avisada. Uma que ja estava de pe conta enquanto continua a ser vista.
+// Se da para contar com ela na onda: na duvida a pessoa e avisada. Ela so conta enquanto continua a ser vista: em mundo Optional PvP cai se
+// alguem pisa nela (26/12: vista nos ultimos 2 s, segurou 67 de 73; fora da tela ha mais tempo, 11 de 19).
 bool Painel::muro_vale(const Casa &c, double t) const {
     auto m = muros.find(c); if (m == muros.end()) return false;
     double n = m->second.nasceu, v = m->second.visto;
-    return n < 0 ? t_leitura - v < VISTO_CERTO && t < v + PERIODO + .5 : t < n + MURO - FOLGA;
+    return t_leitura - v < VISTO_CERTO && t < (n < 0 ? v + PERIODO + .5 : n + MURO - FOLGA);
 }
 
 int Painel::lados(const Casa &c, const Mapa &mapa, const Proxima &o) const {

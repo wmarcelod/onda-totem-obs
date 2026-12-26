@@ -1,0 +1,30 @@
+// O registro para conferir o aviso depois: a cada onda, o que este filtro disse de cada pessoa na tela e se a casa dela acendeu mesmo.
+// Vai na hora calma, por outra ligacao, e so para a sala que pede. Se os dois nao batem e a pessoa deixou, vao junto tres imagens da janela do jogo.
+#pragma once
+#include "onda.h"
+
+struct Registro {
+    double t = 0; int lado = 0; bool errou = false; std::string dados;                       // dados: o miolo do JSON, sem as horas do site
+    struct Foto { double t; std::vector<uint8_t> bgr; }; std::vector<Foto> fotos;             // LARGURA x ALTURA, sem comprimir
+    static constexpr int LARGURA = 480, ALTURA = 352;                                         // 32 por casa: o tamanho natural do desenho do jogo
+};
+
+// Uma porcao de medidas em ms: a do meio, a que so 10% passam e a pior.
+struct Tempos {
+    std::vector<float> v;
+    void por(double x) { if (v.size() < 4000) v.push_back((float)x); }
+    std::string resumo();                            // "[meio,90%,pior]" e recomeca
+};
+
+class Diario {
+public:
+    // q: o quadro de onde saiu a leitura r. imagens: guardar as da janela. gasto: ms desta leitura
+    void ver(const Quadro &q, double t, const Leitura &r, const Visao &v, const Painel &p, bool imagens, double gasto);
+    std::optional<Registro> pronto();                // o da ultima onda, uma vez so
+private:
+    struct Dito { double falta; std::map<std::string, std::pair<Casa, int>> gente; };        // quanto faltava; a casa e 1 vai tomar, 0 livre
+    struct Quadrinho { double t; std::map<Casa, float> rosa; std::map<std::string, std::pair<Casa, int>> gente; };      // a casa e a vida
+    void fechar(const Mapa &mapa, const Painel &p);
+    std::optional<Proxima> alvo; std::vector<Dito> ditos; std::deque<Quadrinho> quadros; std::vector<Registro::Foto> fotos; std::map<Casa, Muro> muros; std::optional<Casa> eu;
+    std::optional<Registro> feito; Tempos gastos;
+};

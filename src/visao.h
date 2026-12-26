@@ -93,6 +93,7 @@ public:
     std::string meu_nome, estado;
     Mapa mapa;
     std::string relato;                              // para os testes
+    float partes[4] = {};                            // ms desta leitura: o lugar, a gente, a onda e as magic walls
 
     std::vector<Barra> barras(const Quadro &q) const;
     std::pair<std::string, double> ler_nome(const Quadro &q, const Barra &b) const;

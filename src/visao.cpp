@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "visao.h"
+#include <chrono>
 #include "mapa.h"
 #include "muro.h"
 #include "chao.h"
@@ -800,7 +801,7 @@ void Visao::ver_muros(const Quadro &q, double t) {
         // de verdade da .72 a .97; os efeitos da luta chegam a .71 por um instante
         if (nota > (v == muros.end() || v->second.vezes < 2 ? .74 : .55)) {
             if (v == muros.end()) {
-                double nasceu = t - antes < 1 ? t : -1;                   // vi a casa vazia ha pouco: nasceu agora
+                double nasceu = t - antes < 1 ? antes : -1;               // vi a casa vazia ha pouco: nasceu dali para ca
                 // tampada por um instante: e a mesma, com a idade que tinha
                 if (auto s = sumiu.find(c); s != sumiu.end() && t - s->second.t < 1.5 && (s->second.nasceu < 0 || s->second.t - s->second.nasceu < 15.5)) nasceu = s->second.nasceu;
                 v = muros.insert({c, {nasceu, t, 0}}).first;
@@ -861,7 +862,8 @@ void Visao::recomecar() {
 }
 
 Leitura Visao::ler(const Quadro &q, double t) {
-    Leitura r; r.t = t;
+    Leitura r; r.t = t; auto antes = std::chrono::steady_clock::now(); for (auto &p : partes) p = 0;
+    auto parte = [&](int i) { auto a = std::chrono::steady_clock::now(); partes[i] = std::chrono::duration<float, std::milli>(a - antes).count(); antes = a; };
     if (q.w != lw || q.h != lh) { if (lw) recomecar(); lw = q.w; lh = q.h; }
     if (!janela) { estado = "procurando a janela do jogo"; procurar_janela(q, t); }
     r.janela = janela.has_value();
@@ -871,15 +873,16 @@ Leitura Visao::ler(const Quadro &q, double t) {
         r.minimapa = achar_lugar(q, t); if (!lugar) no_chao = false;
         if (no_chao && r.minimapa) for (int k = 0, d = chao.z - (*lugar)[2]; k < 2; k++) cam[k] = pe[k] = (*lugar)[k] - d, passo[k] = 0;
     }
+    parte(0);
     const bool velho = no_chao && !r.minimapa;       // sem um nem outro neste quadro: nada a dizer de quem esta onde
     if (!lugar || t - t_lugar > 1) {                 // outra hunt: aqui so os avisos servem, e eles perguntam se ha luta
         if (t - t_bichos > .5) { t_bichos = t; bichos = 0; for (auto &b : barras(q)) bichos += !b.escudo; }
         r.bichos = bichos; estado = "procurando o lugar no mapa"; return r;
     }
     r.eu = *lugar;
-    if (!velho) { ler_gente(q, t, r); if (!janela) return Leitura{}; }
-    ver_onda(q, t, r);
-    if (!velho) ver_muros(q, t);
+    if (!velho) { ler_gente(q, t, r); parte(1); if (!janela) return Leitura{}; }
+    ver_onda(q, t, r); parte(2);
+    if (!velho) ver_muros(q, t), parte(3);
     for (auto &[c, m] : muros) if (m.vezes > 1) r.muros.push_back({c, m.nasceu, m.visto});
     estado = "lendo";
     return r;

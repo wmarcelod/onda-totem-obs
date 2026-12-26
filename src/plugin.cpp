@@ -1,8 +1,10 @@
 // Filtro do OBS: le a captura do jogo e manda para o site quem vai tomar o dano da onda do totem. So olha a imagem que o OBS
-// ja tem; nao abre o jogo, nao guarda nem manda video.
+// ja tem; nao abre o jogo e nao guarda video. Para a sala que pede, manda depois, na hora calma, o registro: tempos, estados e o que disse de cada
+// onda, com tres imagens da janela do jogo quando o aviso errou.
 #define NOMINMAX
 #include <windows.h>
 #include <winhttp.h>
+#include <wincodec.h>
 #include <atomic>
 #include <condition_variable>
 #include <cstring>
@@ -13,18 +15,26 @@
 #include "nucleo.h"
 #include "versao.h"
 #include "avisos.h"
-#include "onda.h"
+#include "diario.h"
 
 static const char *SITE = "https://totem.marcelod.com.br/publish";
 static const uint64_t CADA_NS = 50'000'000;          // um quadro a cada 50 ms
-static const double RITMO = .25, BATIDA = 1, VELHA = 2, PRONTO = 1.5;      // segundos: olha, repete sem mudanca, leitura velha nao sai, e parou de digitar
+static const double RITMO = .25, ENTRE = .09, BATIDA = 1, VELHA = 2, PRONTO = 1.5;      // segundos: olha sem leitura nova, entre dois envios (o site aceita 12 por segundo), repete sem mudanca, leitura velha nao sai, e parou de digitar
 static double agora() { return os_gettime_ns() / 1e9; }
+
+// Com o jogo na frente, o Windows poe o OBS nos nucleos lentos: cada leitura levava dez vezes mais e metade dos quadros se perdia.
+static void nucleo_rapido() {
+    THREAD_POWER_THROTTLING_STATE s{THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED, 0};
+    SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &s, sizeof s);
+}
 
 // ------------------------------------------------------------------ correio: um pedido por vez, sem pressa e sem travar ninguem
 struct Correio {
     HINTERNET sessao = nullptr, ligacao = nullptr; std::string endereco; std::wstring caminho; bool seguro = true;
     struct Amostra { double t, volta, dif; }; std::deque<Amostra> amostras;
     std::set<std::string> nomes;                     // como o site escreve o nome de cada um
+    const std::atomic<bool> *pare = nullptr;         // o filtro esta fechando: larga o envio devagar no meio
+    double volta = 0;                                // ms da ultima ida e volta
 
     ~Correio() { fechar(); }
     void fechar() { if (ligacao) WinHttpCloseHandle(ligacao); if (sessao) WinHttpCloseHandle(sessao); ligacao = sessao = nullptr; }
@@ -40,12 +50,15 @@ struct Correio {
         return ligacao != nullptr;
     }
     // o status da resposta, ou 0 sem rede. Toda resposta tambem acerta o relogio
-    int mandar(const std::string &codigo, const std::string &corpo) {
-        HINTERNET r = WinHttpOpenRequest(ligacao, L"POST", caminho.c_str(), nullptr, nullptr, nullptr, seguro ? WINHTTP_FLAG_SECURE : 0);
+    int mandar(const std::string &codigo, const std::string &corpo, const wchar_t *onde = nullptr) {
+        HINTERNET r = WinHttpOpenRequest(ligacao, L"POST", onde ? onde : caminho.c_str(), nullptr, nullptr, nullptr, seguro ? WINHTTP_FLAG_SECURE : 0);
         if (!r) return 0;
         std::wstring cab = L"Content-Type: application/json\r\nAuthorization: Bearer " + std::wstring(codigo.begin(), codigo.end());
         double saiu = agora() * 1000; DWORD st = 0, n = sizeof st; std::string texto; int status = 0;
-        if (WinHttpSendRequest(r, cab.c_str(), (DWORD)-1, (void *)corpo.data(), (DWORD)corpo.size(), (DWORD)corpo.size(), 0) && WinHttpReceiveResponse(r, nullptr)) {
+        // o registro vai aos poucos (100 KB/s), para nao disputar com a transmissao de quem joga
+        BOOL foi = WinHttpSendRequest(r, cab.c_str(), (DWORD)-1, onde ? nullptr : (void *)corpo.data(), onde ? 0 : (DWORD)corpo.size(), (DWORD)corpo.size(), 0);
+        for (size_t i = 0; onde && foi && i < corpo.size() && !(pare && *pare); i += 4096) { DWORD n = 0; foi = WinHttpWriteData(r, corpo.data() + i, (DWORD)std::min<size_t>(4096, corpo.size() - i), &n); Sleep(40); }
+        if (foi && WinHttpReceiveResponse(r, nullptr)) {
             double voltou = agora() * 1000;
             WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &st, &n, nullptr); status = (int)st;
             char b[512]; DWORD lido = 0; while (texto.size() < 4096 && WinHttpReadData(r, b, sizeof b, &lido) && lido) texto.append(b, lido);
@@ -55,6 +68,7 @@ struct Correio {
                 if (amostras.size() > 60) amostras.pop_front();
             }
         }
+        volta = agora() * 1000 - saiu;
         if (status == 200) if (size_t i = texto.find("\"names\""); i != std::string::npos && (i = texto.find('[', i)) != std::string::npos) {
             nomes.clear();
             for (size_t f = texto.find(']', i), a; (a = texto.find('"', i)) < f && nomes.size() < 12; ) {
@@ -76,6 +90,59 @@ struct Correio {
     }
 };
 
+// O que se passou no ultimo minuto: quanto cada coisa levou, os estados por que passou e o que o site respondeu.
+struct Contas {
+    struct Minuto {
+        Tempos leitura, parte[5], fila, passo, idade, volta; std::map<int, int> status; std::string dito; int ditos = 0; double desde = 0, ate = 0; int w = 0, h = 0;
+        std::string texto(double dif, double erro) {
+            const char *nome[] = {"place", "people", "wave", "walls", "panel"}; std::string p, s; for (int i = 0; i < 5; i++) p += (i ? ",\"" : "\"") + std::string(nome[i]) + "\":" + parte[i].resumo();
+            for (auto &[k, n] : status) s += (s.empty() ? "\"" : ",\"") + std::to_string(k) + "\":" + std::to_string(n);
+            SYSTEM_INFO i; GetSystemInfo(&i); const size_t lidas = leitura.v.size();
+            return ",\"at\":" + std::to_string((long long)std::llround(desde * 1000 + dif)) + ",\"span\":" + std::to_string((int)(ate - desde)) + ",\"clock\":" + std::to_string((int)std::min(erro, 9999.)) + ",\"size\":[" + std::to_string(w) + "," + std::to_string(h) + "],\"cores\":" + std::to_string(i.dwNumberOfProcessors)
+                + ",\"reads\":" + std::to_string(lidas) + ",\"ms\":" + leitura.resumo() + ",\"wait\":" + fila.resumo() + ",\"gap\":" + passo.resumo() + ",\"parts\":{" + p + "},\"age\":" + idade.resumo() + ",\"trip\":" + volta.resumo() + ",\"status\":{" + s + "},\"log\":[" + dito + "]";
+        }
+    };
+    void leu(double t, double comecou, double ms, const float *p, double painel, int lw, int lh) {
+        std::lock_guard l(tranca); if (ultima > 0) m.passo.por((t - ultima) * 1000);
+        ultima = t; m.fila.por((comecou - t) * 1000); m.leitura.por(ms); for (int i = 0; i < 4; i++) if (p[i] > 0) m.parte[i].por(p[i]); m.parte[4].por(painel); m.w = lw; m.h = lh;
+    }
+    void foi(double saiu, double velha, double ms, int st) {
+        std::lock_guard l(tranca); m.idade.por(velha); m.volta.por(ms); m.status[st]++; idas.push_back({saiu, velha, ms, (double)st}); if (idas.size() > 40) idas.pop_front();
+    }
+    void anota(const std::string &s) {
+        std::string limpo; for (char c : s) if ((unsigned char)c >= 32 && c != '"' && c != '\\') limpo += c;
+        double t = agora(); std::lock_guard l(tranca); if (m.desde > 0 && ++m.ditos <= 40) m.dito += (m.dito.empty() ? "[" : ",[") + std::to_string((int)((t - m.desde) * 1000)) + ",\"" + limpo + "\"]";
+    }
+    // os envios em volta de uma onda: [ms da onda, idade da leitura, ida e volta, resposta]
+    std::string em_volta(double onda) {
+        std::string s; char b[64]; std::lock_guard l(tranca);
+        for (auto &[saiu, velha, ms, st] : idas) if (double d = saiu - onda; d > -1.6 && d < .4) snprintf(b, sizeof b, "%s[%d,%d,%d,%d]", s.empty() ? "" : ",", (int)(d * 1000), (int)velha, (int)ms, (int)st), s += b;
+        return ",\"sends\":[" + s + "]";
+    }
+    std::optional<Minuto> fechou(double t) {         // so troca: resumir fica para quem recebe, fora da tranca
+        Minuto novo; novo.desde = t; std::lock_guard l(tranca); if (m.desde > 0 && t - m.desde < 60) return std::nullopt;
+        const bool vale = m.desde > 0; std::swap(m, novo); novo.ate = t; if (!vale) return std::nullopt; return novo;
+    }
+private:
+    std::mutex tranca; Minuto m; std::deque<std::array<double, 4>> idas; double ultima = 0;
+};
+// So o que demora vai na prioridade mais baixa. As trancas, nao: quem as segura parado, sem vez no processador, atrasa o aviso.
+struct Fundo { Fundo() { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN); } ~Fundo() { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END); } };
+
+static std::string jpeg(const Registro::Foto &f) {
+    IWICImagingFactory *w = nullptr; IStream *s = nullptr; IWICBitmapEncoder *e = nullptr; IWICBitmapFrameEncode *q = nullptr; IPropertyBag2 *o = nullptr; std::string r;
+    WICPixelFormatGUID cor = GUID_WICPixelFormat24bppBGR; PROPBAG2 nome{}; nome.pstrName = const_cast<LPOLESTR>(L"ImageQuality"); VARIANT v{}; v.vt = VT_R4; v.fltVal = .7f;
+    const UINT L = Registro::LARGURA, A = Registro::ALTURA; HGLOBAL m = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&w))) && SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &s))
+        && SUCCEEDED(w->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &e)) && SUCCEEDED(e->Initialize(s, WICBitmapEncoderNoCache)) && SUCCEEDED(e->CreateNewFrame(&q, &o))
+        && SUCCEEDED(o->Write(1, &nome, &v)) && SUCCEEDED(q->Initialize(o)) && SUCCEEDED(q->SetSize(L, A)) && SUCCEEDED(q->SetPixelFormat(&cor)) && cor == GUID_WICPixelFormat24bppBGR
+        && SUCCEEDED(q->WritePixels(A, L * 3, (UINT)f.bgr.size(), const_cast<BYTE *>(f.bgr.data()))) && SUCCEEDED(q->Commit()) && SUCCEEDED(e->Commit()) && SUCCEEDED(GetHGlobalFromStream(s, &m))) {
+        STATSTG t{}; s->Stat(&t, STATFLAG_NONAME); if (void *p = GlobalLock(m)) r.assign((const char *)p, (size_t)t.cbSize.QuadPart), GlobalUnlock(m);
+    }
+    for (IUnknown *u : std::initializer_list<IUnknown *>{o, q, e, s, w}) if (u) u->Release();
+    return r;
+}
+
 // ------------------------------------------------------------------ o filtro
 struct Filtro {
     obs_source_t *fonte;
@@ -83,13 +150,15 @@ struct Filtro {
     std::mutex tranca; std::condition_variable chegou; std::vector<uint8_t> novo; int nw = 0, nh = 0; double nt = 0; bool tem = false; std::atomic<bool> sair{false};
     std::vector<RECT> partes;                        // depois de achadas, so a janela do jogo, o minimapa e o que os avisos olham sao copiados
     bool quer_tudo = false, veio_tudo = false; std::atomic<bool> avisar{true};
-    std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_vida, estado_avisos, estado_site, codigo, endereco, pagina; int faltas = 0; double mudou = -1e9;      // `mudou`: a hora da ultima tecla no nome ou no codigo
+    std::mutex t_foto; std::condition_variable leu; bool nova = false; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_vida, estado_avisos, estado_site, codigo, endereco, pagina; int faltas = 0; double mudou = -1e9;      // `mudou`: a hora da ultima tecla no nome ou no codigo
     std::atomic<double> perto_em{-1e9};              // quando leu um totem por perto pela ultima vez
-    Mapa mapa; std::thread leitor, carteiro;
+    std::mutex t_fila; std::condition_variable tem_registro; std::deque<Registro> fila; std::atomic<bool> imagens{true}, registra{true}, pede{false}; std::atomic<double> dif{0}, erro{9999}, calmo{0}, brecha{0}, lido_em{0}; Contas contas;      // dif: ms que o relogio do site esta a frente; erro: quanto isso pode errar. calmo, brecha: ate quando da para mandar o registro
+    const std::string id = [] { std::random_device a; std::string s; char b[5]; for (int i = 0; i < 8; i++) snprintf(b, 5, "%04x", a() & 0xffff), s += b; return s; }();      // quem manda, para o site
+    Mapa mapa; std::thread leitor, carteiro, arquivista;
 
-    explicit Filtro(obs_source_t *f) : fonte(f), leitor([this] { ler(); }), carteiro([this] { entregar(); }) {}
+    explicit Filtro(obs_source_t *f) : fonte(f), leitor([this] { ler(); }), carteiro([this] { entregar(); }), arquivista([this] { arquivar(); }) {}
     ~Filtro() {
-        { std::lock_guard l(tranca); sair = true; } chegou.notify_all(); leitor.join(); carteiro.join();
+        { std::scoped_lock l(tranca, t_foto, t_fila); sair = true; } chegou.notify_all(); leu.notify_all(); tem_registro.notify_all(); leitor.join(); carteiro.join(); arquivista.join();
         obs_enter_graphics(); gs_texrender_destroy(desenho); gs_stagesurface_destroy(copia); obs_leave_graphics();
     }
 
@@ -125,8 +194,8 @@ struct Filtro {
     }
 
     void ler() {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        Visao visao; Painel painel; Avisos avisos; Lista lista; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito; int falta = 0;
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); nucleo_rapido();
+        Visao visao; Painel painel; Avisos avisos; Lista lista; Diario diario; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito; int falta = 0;
         while (true) {
             int lw, lh; double t; bool inteiro; const bool avisa = avisar;
             {
@@ -135,9 +204,9 @@ struct Filtro {
             }
             { std::lock_guard l(t_foto); visao.sabidos = nomes; }
             visao.sabidos.merge(lista.nomes());      // no painel nada cobre o nome
-            const Quadro q{meu.data(), lw, lh, lw * 4}; Leitura r = visao.ler(q, t); painel.somar(r, visao.mapa); visao.relato.clear();
+            const double comecou = agora(); const Quadro q{meu.data(), lw, lh, lw * 4}; Leitura r = visao.ler(q, t); painel.somar(r, visao.mapa); visao.relato.clear();
             if (r.onda) blog(LOG_NORMAL, "[onda-totem] onda vista: lado %d, %d casas, %.2f s", r.onda->lado, r.onda->casas, std::fmod(r.onda->t - r.onda->lado * 6, 24));
-            avisos.ver(q, t, inteiro, r.bichos > 1);
+            const double leu_em = agora(); avisos.ver(q, t, inteiro, r.bichos > 1);
             lista.ver(q, t, inteiro, avisos.inventario, visao.fonte, visao.sabidos); painel.somar(lista, t);
             const int f = avisa ? avisos.faltas(t) : 0;
             if (f != falta) falta = f, blog(LOG_NORMAL, "[onda-totem] acabou:%s%s%s", f & FALTA_AMULETO ? " amuleto" : "", f & FALTA_ANEL ? " anel" : "", f & FALTA_BOOST ? " boost" : "");
@@ -152,18 +221,30 @@ struct Filtro {
             std::string e = visao.estado != "lendo" ? visao.estado : !painel.perto(visao.mapa) ? "sem totem por perto"
                 : !painel.proxima(t) ? "lendo; falta ver duas ondas do totem na tela" : "lendo a onda e " + std::to_string(painel.gente.size()) + " da party";
             if (visao.estado == "lendo" && painel.perto(visao.mapa)) perto_em = agora();
-            if (e != dito) blog(LOG_NORMAL, "[onda-totem] %s", (dito = e).c_str());
-            std::lock_guard l(t_foto); estado_leitura = e; estado_vida = lista.estado(); estado_avisos = avisa ? avisos.estado() : "desligados"; faltas = f; if (r.eu) foto = painel;
+            if (e != dito) blog(LOG_NORMAL, "[onda-totem] %s", (dito = e).c_str()), contas.anota(e);
+            { std::lock_guard l(t_foto); estado_leitura = e; estado_vida = lista.estado(); estado_avisos = avisa ? avisos.estado() : "desligados"; faltas = f; if (r.eu) foto = painel, nova = true; }
+            // o carteiro sai na hora: o aviso vale pelo que resta ate a onda
+            leu.notify_one();
+            const double gasto = (agora() - comecou) * 1000; contas.leu(t, comecou, gasto, visao.partes, (agora() - leu_em) * 1000, lw, lh); lido_em = agora();
+            // longe do totem ha calma; perto, so de 1,2 s depois de uma onda ate 1,5 s antes da outra, e se ela nao pega ninguem que vejo
+            if (visao.estado != "lendo" || !painel.perto(visao.mapa)) calmo = agora() + 6;
+            else if (auto o = painel.proxima(t); !o || o->t - t > 6 - 1.2) calmo = brecha = 0;
+            else { bool risco = false; for (auto &g : painel.gente) risco |= painel.lados(g.casa, visao.mapa, *o) >> o->lado & 1; calmo = risco ? 0 : o->t - 1.5; brecha = o->t - 2; }
+            diario.ver(q, t, r, visao, painel, imagens && pede, gasto);
+            if (auto f = diario.pronto(); f && pede) { f->dados = ",\"wave\":" + std::to_string((long long)std::llround(f->t * 1000 + dif)) + f->dados + contas.em_volta(f->t); { std::lock_guard l(t_fila); fila.push_back(std::move(*f)); if (fila.size() > 8) fila.pop_front(); } tem_registro.notify_one(); }
         }
     }
 
     void entregar() {
-        Correio c; std::string id, dito, antes; double mandado = -1e9, folga = 0, espera = 0; bool no_ar = false; std::random_device acaso;
-        for (int i = 0; i < 8; i++) { char b[5]; snprintf(b, 5, "%04x", acaso() & 0xffff); id += b; }
+        nucleo_rapido(); Correio c; std::string dito, antes; double mandado = -1e9, folga = 0, espera = 0; bool no_ar = false;
         auto fim = [&](const std::string &cod) { if (no_ar) c.mandar(cod, "{\"id\":\"" + id + "\",\"rank\":0,\"end\":true}"); no_ar = false; };
         std::string cod, url;
         while (true) {
-            { std::unique_lock l(tranca); if (chegou.wait_for(l, std::chrono::milliseconds((int)((folga > 0 ? std::min(folga, .5) : RITMO) * 1000)), [&] { return sair.load(); })) break; }
+            {
+                std::unique_lock l(t_foto); leu.wait_for(l, std::chrono::milliseconds((int)((folga > 0 ? std::min(folga, .5) : RITMO) * 1000)), [&] { return sair || (nova && folga <= 0); });
+                if (sair) break;
+                nova = false;
+            }
             double t = agora(); std::optional<Painel> p; std::string velho = cod; int falta;
             { std::lock_guard l(t_foto); p = foto; falta = faltas; if (t - mudou > PRONTO) cod = codigo, url = endereco; }      // meio nome digitado nao vira sala
             if (cod != velho) fim(velho), antes.clear(), espera = 0;          // mudou de sala: sai da outra na hora
@@ -179,19 +260,55 @@ struct Filtro {
                     // o que mudou: tudo menos as horas, que andam sozinhas
                     std::string corpo = p->corpo(t, mapa, rel->first, rel->second, id); if (falta) corpo.insert(corpo.size() - 1, ",\"lacks\":" + std::to_string(falta));
                     size_t i = corpo.find("\"people\""); std::string agora_ = corpo.substr(i == std::string::npos ? 0 : i);
-                    if (agora_ == antes && t - mandado < BATIDA && no_ar) continue;
-                    st = c.mandar(cod, corpo); if (st == 200) no_ar = true, antes = agora_, mandado = t; e = "enviando";
+                    if (no_ar && t - mandado < (agora_ == antes ? BATIDA : ENTRE)) continue;
+                    st = c.mandar(cod, corpo); contas.foi(t, (t - p->t_leitura) * 1000, c.volta, st); if (st == 200) no_ar = true, antes = agora_, mandado = t; e = "enviando";
                 }
                 if (st == 401) e = "o site recusou o código", folga = 30; else if (st == 409) e = "este código já está em uso em outro lugar", folga = 5;
-                else if (st == 410) c.amostras.clear(); else if (st == 429) folga = 1; else if (st == 423) e = "a sala já tem 12 pessoas transmitindo", folga = 10; else if (st != 200) e = st ? "o site respondeu " + std::to_string(st) : "sem resposta do site", folga = 3;
+                else if (st == 410) c.amostras.clear(); else if (st == 429) folga = .3; else if (st == 423) e = "a sala já tem 12 pessoas transmitindo", folga = 10; else if (st != 200) e = st ? "o site respondeu " + std::to_string(st) : "sem resposta do site", folga = 3;
             }
             espera = folga > .5 ? t + folga : 0;
-            if (e != dito) blog(LOG_NORMAL, "[onda-totem] site: %s", (dito = e).c_str());
+            if (e != dito) blog(LOG_NORMAL, "[onda-totem] site: %s", (dito = e).c_str()), contas.anota("site: " + e);
+            if (auto k = c.relogio()) dif = k->first, erro = k->second;
             std::lock_guard l(t_foto); estado_site = e; nomes = c.nomes;
         }
         fim(cod);
     }
-    std::string estado() { std::lock_guard l(t_foto); return "Página: " + pagina + "\nImagem: " + estado_leitura + "\nVida e mana: " + estado_vida + "\nAvisos: " + estado_avisos + "\nSite: " + estado_site; }
+
+    // O registro vai na hora calma: longe do totem, em outro andar, ou com ninguem na linha da proxima onda e ela ainda longe. O que esperou
+    // mais de 5 min vai tambem entre duas ondas. Uma sala que nao pede nao recebe nada, e o que nao couber se perde.
+    struct Pacote { double t; std::string dados, fotos; size_t peso() const { return dados.size() + fotos.size(); } };
+    void arquivar() {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        Correio c; c.pare = &sair; std::deque<Pacote> guardados; size_t peso = 0; double pergunta = 0, espera = 0; std::string cod, url, perguntei;
+        const std::string quem = "{\"id\":\"" + id + "\",\"v\":\"" VERSAO_TEXTO "\"";
+        while (true) try {
+            std::optional<Registro> r;
+            { std::unique_lock l(t_fila); tem_registro.wait_for(l, std::chrono::milliseconds(guardados.empty() ? 1000 : 200), [&] { return sair || !fila.empty(); }); if (sair) break; if (!fila.empty()) r = std::move(fila.front()), fila.pop_front(); }
+            double t = agora();
+            { std::lock_guard l(t_foto); if (t - mudou > PRONTO) cod = codigo, url = endereco; }
+            if (!registra || cod.empty()) { pede = false; pergunta = 0; guardados.clear(); peso = 0; continue; }
+            if (cod != perguntei) perguntei = cod, pergunta = 0, pede = false, guardados.clear(), peso = 0;      // o de uma sala nao vai para outra
+            if (r && pede) {
+                Fundo fundo; Pacote k{r->t, r->dados, ""}; std::string tamanhos;
+                for (auto &f : r->fotos) if (std::string j = jpeg(f); !j.empty()) tamanhos += (tamanhos.empty() ? "[" : ",[") + std::to_string((int)std::lround((f.t - r->t) * 1000)) + "," + std::to_string(j.size()) + "]", k.fotos += j;
+                k.dados += ",\"shots\":[" + tamanhos + "]}\n"; peso += k.peso(); guardados.push_back(std::move(k));
+            }
+            if (pede) if (auto m = contas.fechou(t)) { Fundo fundo; guardados.push_back({t, m->texto(dif, erro) + "}\n", ""}); peso += guardados.back().peso(); }
+            while (!guardados.empty() && (peso > 12'000'000 || t - guardados.front().t > 1500)) peso -= guardados.front().peso(), guardados.pop_front();
+            if (t < espera || !c.abrir(url.empty() ? SITE : url)) continue;
+            auto calma = [&](size_t n, double velho) { double a = agora(); return a - lido_em > 5 || a + .3 + n / 1e5 < (a - velho > 300 ? std::max(calmo.load(), brecha.load()) : calmo.load()); };
+            if (!pede && t >= pergunta) {
+                if (!calma(100, t)) continue;
+                Fundo fundo; int st = c.mandar(cod, quem + ",\"ask\":true}\n", L"/debug"); pede = st == 200; pergunta = t + (st == 200 || st == 403 || st == 404 ? 1800 : 120);
+            } else if (pede && !guardados.empty()) {
+                auto &k = guardados.front(); const size_t n = k.peso(); if (!calma(n, k.t)) continue;
+                Fundo fundo; int st = c.mandar(cod, quem + k.dados + k.fotos, L"/debug");
+                if (st == 200 || st == 400 || st == 413) peso -= n, guardados.pop_front(), espera = t + .6; else if (st == 403) pede = false, pergunta = t + 1800; else espera = t + (st ? 15 : 30);
+            }
+        } catch (const std::exception &) { guardados.clear(); peso = 0; }       // o registro nunca derruba o OBS
+        CoUninitialize();
+    }
+    std::string estado() { std::lock_guard l(t_foto); return "Página: " + pagina + "\nImagem: " + estado_leitura + "\nVida e mana: " + estado_vida + "\nAvisos: " + estado_avisos + "\nSite: " + estado_site + (!pede ? "" : imagens ? "\nRegistro: esta sala recebe os tempos e, quando o aviso erra, imagens da janela do jogo" : "\nRegistro: esta sala recebe os tempos, sem imagens"); }
 };
 
 // O nome da sala como o site entende: 3 a 24 letras sem acento, numeros ou hifen. Serve tambem o endereco inteiro, colado.
@@ -214,7 +331,7 @@ static void configurar(void *d, obs_data_t *s) {
     if (!sala.empty()) limpo = nome_de_sala(sala) ? sala : "", pagina = limpo.empty() ? "o nome da sala tem de 3 a 24 letras sem acento, números ou hífen" : site + "/" + sala;
     else if (limpo.empty()) pagina = "falta o nome da sala ou o código";
     else pagina = nome_de_sala(sala_de(limpo)) ? site + "/" + sala_de(limpo) : site + ", com o código";
-    f->avisar = obs_data_get_bool(s, "avisar");
+    f->avisar = obs_data_get_bool(s, "avisar"); f->imagens = obs_data_get_bool(s, "imagens"); f->registra = obs_data_get_bool(s, "registro");
     std::lock_guard l(f->t_foto); if (f->codigo != limpo) f->codigo = limpo, f->mudou = agora(); f->pagina = pagina; f->endereco = obs_data_get_string(s, "endereco");
 }
 static const Nucleo NUCLEO = {
@@ -222,12 +339,14 @@ static const Nucleo NUCLEO = {
     [](obs_data_t *s, obs_source_t *f) -> void * { auto n = new Filtro(f); configurar(n, s); return n; },
     [](void *d) { delete (Filtro *)d; },
     configurar,
-    [](obs_data_t *s) { obs_data_set_default_string(s, "endereco", SITE); obs_data_set_default_bool(s, "avisar", true); },
+    [](obs_data_t *s) { obs_data_set_default_string(s, "endereco", SITE); obs_data_set_default_bool(s, "avisar", true); obs_data_set_default_bool(s, "registro", true); obs_data_set_default_bool(s, "imagens", true); },
     [](void *d, Toque toque) {
         auto p = obs_properties_create();
         obs_properties_add_text(p, "sala", "Nome da sala", TEXTO_COMUM);      // o nome vale mais: quem tem codigo e escreve uma sala vai para a sala
         obs_properties_add_text(p, "codigo", "ou código da party", TEXTO_SENHA);
         obs_properties_add_bool(p, "avisar", "Avisar no site se acabar amuleto, anel ou boost de XP");
+        obs_properties_add_bool(p, "registro", "Ajudar a corrigir: se a sala pedir, mandar os tempos e o que o filtro disse de cada onda");
+        obs_properties_add_bool(p, "imagens", "E imagens da janela do jogo quando o aviso errar");
         obs_properties_add_text(p, "estado", d ? ((Filtro *)d)->estado().c_str() : "", TEXTO_AVISO);
         obs_properties_add_button(p, "atualizar", "Atualizar o estado", toque);
         return p;

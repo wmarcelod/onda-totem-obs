@@ -1,6 +1,6 @@
 // Mede a leitura em um video, sem o OBS: uma linha JSON por quadro.
 // ffmpeg -i VIDEO -vf fps=20 -f rawvideo -pix_fmt bgra - | testar LARGURA ALTURA 20 [INICIO]
-#include "onda.h"
+#include "diario.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -12,7 +12,7 @@ int main(int argc, char **argv) {
     if (argc < 4) return 1;
     int w = atoi(argv[1]), h = atoi(argv[2]); double fps = atof(argv[3]), t0 = argc > 4 ? atof(argv[4]) : 0;
     _setmode(0, _O_BINARY);
-    std::vector<uint8_t> b((size_t)w * h * 4); Visao v; Painel painel; Avisos avisos; Lista lista; long n = 0; double gasto = 0, pior = 0;
+    std::vector<uint8_t> b((size_t)w * h * 4); Visao v; Painel painel; Avisos avisos; Lista lista; Diario diario; long n = 0; double gasto = 0, pior = 0;
     for (; fread(b.data(), 1, b.size(), stdin) == b.size(); n++) {
         auto a = std::chrono::steady_clock::now();
         double t = t0 + n / fps; Leitura r = v.ler({b.data(), w, h, w * 4}, t); painel.somar(r, v.mapa);
@@ -20,7 +20,9 @@ int main(int argc, char **argv) {
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); gasto += ms;
         if (r.eu) pior = std::max(pior, ms);
         if (!v.relato.empty()) { fprintf(stderr, "%.2f %s", t, v.relato.c_str()); v.relato.clear(); }
+        diario.ver(q, t, r, v, painel, false, ms);
         printf("{\"t\":%.3f", t);
+        if (auto f = diario.pronto()) printf(",\"diario\":{\"t\":%.3f%s}", f->t, f->dados.c_str());
         if (r.eu) printf(",\"eu\":[%d,%d,%d]", (*r.eu)[0], (*r.eu)[1], (*r.eu)[2]);
         if (!r.gente.empty()) {
             printf(",\"g\":["); bool k = false;

@@ -3,7 +3,8 @@
 Filtro de vídeo para o OBS que olha a imagem do Tibia que você já captura e mostra em
 <https://totem.marcelod.com.br/> quem da party vai tomar o dano da próxima onda do totem.
 
-Só lê a imagem que o OBS recebe. Não abre o jogo, não mexe nele e não grava nem envia vídeo.
+Só lê a imagem que o OBS recebe. Não abre o jogo, não mexe nele e não grava nem envia vídeo. Imagem só sai do computador no caso descrito em
+[Registro](#registro), que é de salas que pedem.
 
 ## Instalar
 
@@ -72,24 +73,37 @@ na lista pública de quem está online no jogo e, se um nome foi lido com uma le
 Com um totem por perto: a hora da próxima onda, os **nomes das pessoas da sua party** que aparecem na tela,
 de que lados cada uma toma o dano, a vida e a mana de cada uma, em porcentagem, um desenho de 17 x 13 casas em volta de você, com paredes e magic walls, e se
 acabou o seu amuleto, o seu anel ou o seu boost de XP.
-**A página é pública**: quem abrir o site vê esses nomes, a vida, a mana, o nível e a vocação enquanto você envia. Vídeo, imagem, conversa e
+**A página é pública**: quem abrir o site vê esses nomes, a vida, a mana, o nível e a vocação enquanto você envia. Vídeo, conversa e
 coordenadas do mapa não saem do seu computador. Para parar, desligue o filtro.
 
 No andar de cima, que não tem totem, o filtro envia só que a pessoa está em outro andar: ela não toma o dano e o site não apita por ela.
 
+### Registro
+
+Para corrigir os avisos, uma sala pode pedir ao filtro um registro. Quem libera isso é quem cuida do site, sala por sala; nas outras, o filtro
+não manda nada disto. Na sala que pede vão:
+
+- de cada onda: o que o filtro disse de cada pessoa da party, por onde ela andou nos segundos em volta (em casas a partir de você, sem a
+  posição no mapa), a vida dela, as magic walls e se a casa acendeu;
+- de cada minuto: quanto levou cada etapa da leitura e do envio, a resolução, quantos núcleos o processador tem e os estados do filtro;
+- quando o aviso errou, três imagens pequenas (480 x 352) da janela do jogo, só a parte do mapa. O que estiver escrito em cima dela, como nomes e falas, aparece.
+
+Fica guardado na memória até uma hora calma (longe do totem, ou com ninguém na linha da próxima onda) e vai devagar, para não atrasar o aviso.
+Não aparece na página: só quem cuida do site lê, e é apagado em 14 dias. Quando a sala pede, **Atualizar o estado** mostra a linha **Registro**.
+Para não mandar, desmarque **Ajudar a corrigir** no filtro, ou só as imagens, na opção de baixo.
+
 ## O quanto acerta
 
-Medido com vídeos de uma hunt, com dois OBS lendo ao mesmo tempo telas de duas pessoas diferentes, 0,3 s antes do dano:
+Medido no vídeo de uma hunt de 26/12/2026, pelo desenho da onda na tela. Só entram as ondas em que dá para ver com clareza quem ela pegou:
 
-| | acertou quem toma | disse livre e tomou | avisou e não tomou | sem resposta |
+| | tomou e foi avisado | tomou sem aviso | avisado e não tomou | livre e não tomou |
 |---|---|---|---|---|
-| tela da pessoa 1 | 48 | 0 | 3 | 22 |
-| tela da pessoa 2 | 41 | 1 | 5 | 26 |
-| as duas juntas | 66 | 1 | 2 | 4 |
+| filtro 1.4.0 | 81 | 46 | 26 | 520 |
+| filtro 1.4.1, na última meia hora | 42 | 17 | 31 | 218 |
 
-"Sem resposta" é, na maioria, quem não estava naquela tela: quanto mais gente da party usa, menos sobra. Parte dos vídeos também serviu para
-ajustar a leitura, então espere um pouco menos que isso. A versão 1.0.0 já foi usada com o jogo aberto, por duas pessoas; a troca de
-andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. A 1.2.0, que aceita qualquer zoom do minimapa, a 1.3.0, a 1.4.0 e a 1.4.1 também. Ainda falta testar em outras resoluções. Não confie só nele.
+Dos 17 sem aviso, 10 entraram na área logo antes da onda e 4 estavam atrás de uma magic wall que caiu. Contra isso a 1.5.0 avisa mais rápido e
+confia menos nas paredes. Quem entra na área menos de 0,3 s antes não recebe aviso a tempo.
+Testado em vídeos de 1080p. Não confie só nele.
 
 ## Compilar
 
@@ -108,6 +122,7 @@ A DLL e o instalador saem em `build\obj`.
 | `src/instalar/` | o instalador |
 | `src/visao.cpp` | lê um quadro: chão, minimapa, nomes, escudos da party, magic walls e a onda |
 | `src/onda.cpp` | junta as leituras: hora da próxima onda e quem ela pega |
+| `src/diario.cpp` | o registro de cada onda, para as salas que pedem |
 | `src/avisos.cpp` | percebe quando acaba o amuleto, o anel ou o boost de XP |
 | `src/mapa.h`, `src/chao.h`, `src/muro.h`, `src/avisos_modelos.h` | o mapa em volta dos totens, as fases da magic wall e os pedaços da tela que os avisos procuram |
 | `src/testar.cpp` | mede a leitura em um vídeo, sem o OBS |
