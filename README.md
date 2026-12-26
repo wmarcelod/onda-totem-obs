@@ -51,20 +51,21 @@ Em **Atualizar o estado**, dentro do filtro, aparece o que ele está lendo:
 | `a sala já tem 12 pessoas transmitindo` | espere alguém sair |
 | `este código já está em uso em outro lugar` | outra pessoa, ou outro OBS seu, está com o mesmo código |
 
-## Avisos por voz
+## Amuleto, anel e boost
 
-No meio da luta, a voz do Windows avisa quando acaba o amuleto, quando acaba o anel e quando você está sem boost de XP. Cada aviso tem uma
-opção no filtro, e o botão **Ouvir a voz dos avisos** toca um exemplo.
+O filtro percebe quando acaba o amuleto, quando acaba o anel e quando você está sem boost de XP. O aviso aparece **por escrito no site**,
+embaixo do seu nome, só para quem liga **Avisar se acabar amuleto, anel ou boost** na página. Não há voz nem som.
 
-- Funcionam em qualquer hunt, com totem ou sem, e sem código. Nada disso sai do seu computador.
 - Para o amuleto e o anel, o inventário precisa estar visível na imagem. Para o boost, o botão **XP Boost** (na janela Skills ou na barra de XP).
-- O amuleto e o anel só contam se estavam no lugar antes: quem joga sem eles não ouve nada. O aviso sai 3 segundos depois de o espaço ficar vazio.
-- O som sai na saída padrão do Windows. Se a sua transmissão captura o áudio do computador, quem assiste também ouve.
+- O amuleto e o anel só contam no meio da luta e se estavam no lugar antes: quem joga sem eles não é avisado.
+- Vale enquanto o filtro está enviando, isto é, perto de um totem.
+- Para não enviar isso, desmarque **Avisar no site se acabar amuleto, anel ou boost de XP** no filtro.
 
 ## O que é enviado
 
 Com um totem por perto: a hora da próxima onda, os **nomes das pessoas da sua party** que aparecem na tela,
-de que lados cada uma toma o dano e um desenho de 17 x 13 casas em volta de você, com paredes e magic walls.
+de que lados cada uma toma o dano, um desenho de 17 x 13 casas em volta de você, com paredes e magic walls, e se
+acabou o seu amuleto, o seu anel ou o seu boost de XP.
 **A página é pública**: quem abrir o site vê esses nomes enquanto você envia. Vídeo, imagem, conversa e
 coordenadas do mapa não saem do seu computador. Para parar, desligue o filtro.
 
@@ -82,7 +83,7 @@ Medido com vídeos de uma hunt, com dois OBS lendo ao mesmo tempo telas de duas 
 
 "Sem resposta" é, na maioria, quem não estava naquela tela: quanto mais gente da party usa, menos sobra. Parte dos vídeos também serviu para
 ajustar a leitura, então espere um pouco menos que isso. A versão 1.0.0 já foi usada com o jogo aberto, por duas pessoas; a troca de
-andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. A 1.2.0, que aceita qualquer zoom do minimapa, também. Ainda falta testar em outras resoluções. Não confie só nele.
+andar da 1.0.1 e as novidades da 1.1.0 foram testadas em vídeos gravados. A 1.2.0, que aceita qualquer zoom do minimapa, e a 1.3.0 também. Ainda falta testar em outras resoluções. Não confie só nele.
 
 ## Compilar
 
@@ -101,7 +102,7 @@ A DLL e o instalador saem em `build\obj`.
 | `src/instalar/` | o instalador |
 | `src/visao.cpp` | lê um quadro: chão, minimapa, nomes, escudos da party, magic walls e a onda |
 | `src/onda.cpp` | junta as leituras: hora da próxima onda e quem ela pega |
-| `src/avisos.cpp` | os avisos de amuleto, anel e boost de XP |
+| `src/avisos.cpp` | percebe quando acaba o amuleto, o anel ou o boost de XP |
 | `src/mapa.h`, `src/chao.h`, `src/muro.h`, `src/avisos_modelos.h` | o mapa em volta dos totens, as fases da magic wall e os pedaços da tela que os avisos procuram |
 | `src/testar.cpp` | mede a leitura em um vídeo, sem o OBS |
 

@@ -3,7 +3,6 @@
 #define NOMINMAX
 #include <windows.h>
 #include <winhttp.h>
-#include <sapi.h>
 #include <atomic>
 #include <condition_variable>
 #include <cstring>
@@ -77,38 +76,14 @@ struct Correio {
     }
 };
 
-// ------------------------------------------------------------------ voz: a do Windows, na saida de som padrao deste computador
-struct AvisoDito { const char *chave, *opcao; const wchar_t *fala; };
-static const AvisoDito DITOS[AVISOS] = {{"sem_amuleto", "Avisar quando acabar o amuleto", L"Acabou o amuleto"}, {"sem_anel", "Avisar quando acabar o anel", L"Acabou o anel"},
-                                        {"sem_boost", "Avisar quando estiver sem boost de XP", L"Sem boost de X P"}};
-struct Voz {
-    std::mutex tranca; std::condition_variable chegou; std::deque<std::wstring> fila; bool sair = false; std::thread quem{[this] { falar(); }};
-    ~Voz() { { std::lock_guard l(tranca); sair = true; } chegou.notify_all(); quem.join(); }
-    void diga(const wchar_t *f) { { std::lock_guard l(tranca); if (fila.size() < 4) fila.push_back(f); } chegou.notify_all(); }
-    void falar() {
-        CoInitializeEx(nullptr, COINIT_MULTITHREADED); ISpVoice *v = nullptr;
-        for (std::unique_lock l(tranca);;) {
-            chegou.wait(l, [&] { return sair || !fila.empty(); }); if (sair) break;
-            std::wstring f = L"<lang langid=\"416\">" + fila.front() + L"</lang>"; fila.pop_front(); l.unlock();      // em portugues, se houver essa voz
-            HRESULT e = v ? S_OK : CoCreateInstance(__uuidof(SpVoice), nullptr, CLSCTX_ALL, __uuidof(ISpVoice), (void **)&v);
-            if (SUCCEEDED(e)) e = v->Speak(f.c_str(), SPF_ASYNC | SPF_IS_XML, nullptr);
-            if (FAILED(e)) blog(LOG_AVISO, "[onda-totem] a voz do Windows falhou: %08lx", (unsigned long)e);
-            else while (v->WaitUntilDone(100) == S_FALSE && !sair) ;
-            l.lock();
-        }
-        if (v) v->Speak(nullptr, SPF_PURGEBEFORESPEAK, nullptr), v->Release();
-        CoUninitialize();
-    }
-};
-
 // ------------------------------------------------------------------ o filtro
 struct Filtro {
     obs_source_t *fonte;
     gs_texrender_t *desenho = nullptr; gs_stagesurf_t *copia = nullptr; uint32_t w = 0, h = 0; bool esperando = false; uint64_t ultimo = 0, t_copia = 0;
     std::mutex tranca; std::condition_variable chegou; std::vector<uint8_t> novo; int nw = 0, nh = 0; double nt = 0; bool tem = false; std::atomic<bool> sair{false};
     std::vector<RECT> partes;                        // depois de achadas, so a janela do jogo, o minimapa e o que os avisos olham sao copiados
-    bool quer_tudo = false, veio_tudo = false; std::atomic<bool> diz[AVISOS]; Voz voz;
-    std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_avisos, estado_site, codigo, endereco, pagina; double mudou = -1e9;      // `mudou`: a hora da ultima tecla no nome ou no codigo
+    bool quer_tudo = false, veio_tudo = false; std::atomic<bool> avisar{true};
+    std::mutex t_foto; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_avisos, estado_site, codigo, endereco, pagina; int faltas = 0; double mudou = -1e9;      // `mudou`: a hora da ultima tecla no nome ou no codigo
     std::atomic<double> perto_em{-1e9};              // quando leu um totem por perto pela ultima vez
     Mapa mapa; std::thread leitor, carteiro;
 
@@ -151,29 +126,31 @@ struct Filtro {
 
     void ler() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        Visao visao; Painel painel; Avisos avisos; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito;
+        Visao visao; Painel painel; Avisos avisos; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito; int falta = 0;
         while (true) {
-            int lw, lh; double t; bool inteiro; const bool avisar = diz[SEM_O_AMULETO] || diz[SEM_O_ANEL] || diz[SEM_O_BOOST];
+            int lw, lh; double t; bool inteiro; const bool avisa = avisar;
             {
-                std::unique_lock l(tranca); partes = onde; quer_tudo = avisar && avisos.quer_inteiro(agora()); chegou.wait(l, [&] { return tem || sair; }); if (sair) return;
+                std::unique_lock l(tranca); partes = onde; quer_tudo = avisa && avisos.quer_inteiro(agora()); chegou.wait(l, [&] { return tem || sair; }); if (sair) return;
                 meu.swap(novo); lw = nw; lh = nh; t = nt; inteiro = veio_tudo; tem = false;
             }
             { std::lock_guard l(t_foto); visao.sabidos = nomes; }
             const Quadro q{meu.data(), lw, lh, lw * 4}; Leitura r = visao.ler(q, t); painel.somar(r, visao.mapa); visao.relato.clear();
             if (r.onda) blog(LOG_NORMAL, "[onda-totem] onda vista: lado %d, %d casas, %.2f s", r.onda->lado, r.onda->casas, std::fmod(r.onda->t - r.onda->lado * 6, 24));
-            if (avisar) for (Aviso a : avisos.ver(q, t, inteiro, r.bichos > 1)) if (diz[a]) voz.diga(DITOS[a].fala), blog(LOG_NORMAL, "[onda-totem] aviso: %s", DITOS[a].chave);
+            if (avisa) avisos.ver(q, t, inteiro, r.bichos > 1);
+            const int f = avisa ? avisos.faltas(t) : 0;
+            if (f != falta) falta = f, blog(LOG_NORMAL, "[onda-totem] acabou:%s%s%s", f & FALTA_AMULETO ? " amuleto" : "", f & FALTA_ANEL ? " anel" : "", f & FALTA_BOOST ? " boost" : "");
 
             onde.clear();
             if (visao.janela && (visao.canto_mapa || visao.sem_mapa())) {
                 auto &j = *visao.janela; onde = {{(LONG)j.x, (LONG)j.y, (LONG)std::min<double>(lw, j.x + j.w + 1), (LONG)std::min<double>(lh, j.y + j.h + 1)}};
                 if (visao.canto_mapa) { LONG mx = (*visao.canto_mapa)[0], my = (*visao.canto_mapa)[1]; onde.push_back({mx, my, std::min<LONG>(lw, mx + 110), std::min<LONG>(lh, my + 112)}); }
-                if (avisar) for (auto &[x, y, l, a] : avisos.areas()) onde.push_back({std::max(0, x), std::max(0, y), std::min(lw, x + l), std::min(lh, y + a)});
+                if (avisa) for (auto &[x, y, l, a] : avisos.areas()) onde.push_back({std::max(0, x), std::max(0, y), std::min(lw, x + l), std::min(lh, y + a)});
             }
             std::string e = visao.estado != "lendo" ? visao.estado : !painel.perto(visao.mapa) ? "sem totem por perto"
                 : !painel.proxima(t) ? "lendo; falta ver duas ondas do totem na tela" : "lendo a onda e " + std::to_string(painel.gente.size()) + " da party";
             if (visao.estado == "lendo" && painel.perto(visao.mapa)) perto_em = agora();
             if (e != dito) blog(LOG_NORMAL, "[onda-totem] %s", (dito = e).c_str());
-            std::lock_guard l(t_foto); estado_leitura = e; estado_avisos = avisar ? avisos.estado() : "desligados"; if (r.eu) foto = painel;
+            std::lock_guard l(t_foto); estado_leitura = e; estado_avisos = avisa ? avisos.estado() : "desligados"; faltas = f; if (r.eu) foto = painel;
         }
     }
 
@@ -184,8 +161,8 @@ struct Filtro {
         std::string cod, url;
         while (true) {
             { std::unique_lock l(tranca); if (chegou.wait_for(l, std::chrono::milliseconds((int)((folga > 0 ? std::min(folga, .5) : RITMO) * 1000)), [&] { return sair.load(); })) break; }
-            double t = agora(); std::optional<Painel> p; std::string velho = cod;
-            { std::lock_guard l(t_foto); p = foto; if (t - mudou > PRONTO) cod = codigo, url = endereco; }      // meio nome digitado nao vira sala
+            double t = agora(); std::optional<Painel> p; std::string velho = cod; int falta;
+            { std::lock_guard l(t_foto); p = foto; falta = faltas; if (t - mudou > PRONTO) cod = codigo, url = endereco; }      // meio nome digitado nao vira sala
             if (cod != velho) fim(velho), antes.clear(), espera = 0;          // mudou de sala: sai da outra na hora
             if (t < espera) continue;
             folga = 0; std::string e;
@@ -197,7 +174,8 @@ struct Filtro {
                 if (!rel) { st = c.mandar(cod, "{\"id\":\"" + id + "\",\"rank\":0,\"ping\":true}"); folga = .05; e = "acertando o relógio"; }
                 else {
                     // o que mudou: tudo menos as horas, que andam sozinhas
-                    std::string corpo = p->corpo(t, mapa, rel->first, rel->second, id); size_t i = corpo.find("\"people\""); std::string agora_ = corpo.substr(i == std::string::npos ? 0 : i);
+                    std::string corpo = p->corpo(t, mapa, rel->first, rel->second, id); if (falta) corpo.insert(corpo.size() - 1, ",\"lacks\":" + std::to_string(falta));
+                    size_t i = corpo.find("\"people\""); std::string agora_ = corpo.substr(i == std::string::npos ? 0 : i);
                     if (agora_ == antes && t - mandado < BATIDA && no_ar) continue;
                     st = c.mandar(cod, corpo); if (st == 200) no_ar = true, antes = agora_, mandado = t; e = "enviando";
                 }
@@ -233,7 +211,7 @@ static void configurar(void *d, obs_data_t *s) {
     if (!sala.empty()) limpo = nome_de_sala(sala) ? sala : "", pagina = limpo.empty() ? "o nome da sala tem de 3 a 24 letras sem acento, números ou hífen" : site + "/" + sala;
     else if (limpo.empty()) pagina = "falta o nome da sala ou o código";
     else pagina = nome_de_sala(sala_de(limpo)) ? site + "/" + sala_de(limpo) : site + ", com o código";
-    for (int i = 0; i < AVISOS; i++) f->diz[i] = obs_data_get_bool(s, DITOS[i].chave);
+    f->avisar = obs_data_get_bool(s, "avisar");
     std::lock_guard l(f->t_foto); if (f->codigo != limpo) f->codigo = limpo, f->mudou = agora(); f->pagina = pagina; f->endereco = obs_data_get_string(s, "endereco");
 }
 static const Nucleo NUCLEO = {
@@ -241,19 +219,17 @@ static const Nucleo NUCLEO = {
     [](obs_data_t *s, obs_source_t *f) -> void * { auto n = new Filtro(f); configurar(n, s); return n; },
     [](void *d) { delete (Filtro *)d; },
     configurar,
-    [](obs_data_t *s) { obs_data_set_default_string(s, "endereco", SITE); for (auto &a : DITOS) obs_data_set_default_bool(s, a.chave, true); },
+    [](obs_data_t *s) { obs_data_set_default_string(s, "endereco", SITE); obs_data_set_default_bool(s, "avisar", true); },
     [](void *d, Toque toque) {
         auto p = obs_properties_create();
         obs_properties_add_text(p, "sala", "Nome da sala", TEXTO_COMUM);      // o nome vale mais: quem tem codigo e escreve uma sala vai para a sala
         obs_properties_add_text(p, "codigo", "ou código da party", TEXTO_SENHA);
-        for (auto &a : DITOS) obs_properties_add_bool(p, a.chave, a.opcao);
-        obs_properties_add_button(p, "ouvir", "Ouvir a voz dos avisos", toque);
+        obs_properties_add_bool(p, "avisar", "Avisar no site se acabar amuleto, anel ou boost de XP");
         obs_properties_add_text(p, "estado", d ? ((Filtro *)d)->estado().c_str() : "", TEXTO_AVISO);
         obs_properties_add_button(p, "atualizar", "Atualizar o estado", toque);
         return p;
     },
-    [](void *d, obs_properties_t *p, const char *qual) {
-        if (!strcmp(qual, "ouvir")) return ((Filtro *)d)->voz.diga(L"Os avisos saem assim"), false;
+    [](void *d, obs_properties_t *p, const char *) {
         obs_property_set_description(obs_properties_get(p, "estado"), ((Filtro *)d)->estado().c_str()); return true;
     },
     [](void *d) { ((Filtro *)d)->quadro(); },

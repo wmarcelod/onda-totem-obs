@@ -6,7 +6,8 @@
 static const double ACHEI = .7;                      // o icone e o botao dao .82 a .98; o resto da tela, ate .50
 static const double VAZIO = .6;                      // o espaco vazio da .88 a 1; com item, ate .11
 static const double FIRME = 3;                       // segundos sem o item: num video, trocar um pelo outro levou 2,5
-static const double DE_NOVO = 60, BOOST_DE_NOVO = 1800;      // repete se continuar faltando
+static const double DESISTE = 600;                   // vazio por tanto tempo e porque a pessoa quis
+static const double BOTAO_S = 5;                     // e com o botao do boost na tela
 static const double LUTA = 3;                        // fora da luta ha quem tire o anel para poupar: so conta com bicho na tela
 
 Avisos::Modelo Avisos::abrir(const char *h, int l, int a, int cores) {
@@ -60,8 +61,7 @@ std::vector<std::array<int, 4>> Avisos::areas() const {
     return r;
 }
 
-std::vector<Aviso> Avisos::ver(const Quadro &q, double t, bool inteiro, bool lutando) {
-    std::vector<Aviso> r;
+void Avisos::ver(const Quadro &q, double t, bool inteiro, bool lutando) {
     if (q.w != lw || q.h != lh) { inventario.reset(); botoes.clear(); lw = q.w; lh = q.h; t_procura = -1e9; }
     if (lutando) { if (t - t_luta > LUTA) t_entrou = t; t_luta = t; }
     if (inteiro && quer_inteiro(t)) {
@@ -69,7 +69,7 @@ std::vector<Aviso> Avisos::ver(const Quadro &q, double t, bool inteiro, bool lut
         if (!inventario) if (auto v = procurar(q, loja); !v.empty()) inventario = v[0], t_inventario = t;
         for (auto &b : procurar(q, botao)) if (std::none_of(botoes.begin(), botoes.end(), [&](auto &o) { return std::abs(o[0] - b[0]) < 4 && std::abs(o[1] - b[1]) < 4; }) && botoes.size() < 4) botoes.push_back(b);
     }
-    if (t - t_olhou < .45) return r;
+    if (t - t_olhou < .45) return;
     t_olhou = t; const bool luta = t - t_luta < LUTA && t - t_entrou > FIRME;
 
     if (inventario) {
@@ -81,11 +81,11 @@ std::vector<Aviso> Avisos::ver(const Quadro &q, double t, bool inteiro, bool lut
                 double n = -1; for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) n = std::max(n, vazio[k].nota(q, x - 74 + i, y + 15 + k * 74 + j));
                 if (n < VAZIO) {
                     if (v.cheia <= v.vazia) v.cheia = t;
-                    if (t - v.cheia > FIRME) v.teve = true, v.falta = false, v.vezes = 0, v.disse = -1e9;
+                    v.falta = false; if (t - v.cheia > FIRME) v.teve = true;
                 } else {
                     if (v.vazia <= v.cheia) v.vazia = t;
-                    if (v.teve && t - v.vazia > FIRME) v.falta = true;
-                    if (v.falta && luta && v.vezes < 3 && t - v.disse > DE_NOVO) v.disse = t, v.vezes++, r.push_back(k ? SEM_O_ANEL : SEM_O_AMULETO);
+                    if (t - v.vazia > DESISTE) v.teve = v.falta = false;
+                    if (v.teve && luta && t - v.vazia > FIRME) v.falta = true;
                 }
             }
         } else if (t - t_inventario > 3) inventario.reset();
@@ -94,12 +94,15 @@ std::vector<Aviso> Avisos::ver(const Quadro &q, double t, bool inteiro, bool lut
     if (ha) {
         if (!tem_botao) tem_botao = true, t_botao = t;
         t_sem_botao = -1e9;
-        if (luta && t - t_botao > 5 && t - disse_boost > BOOST_DE_NOVO) disse_boost = t, r.push_back(SEM_O_BOOST);
     } else {                                         // o botao some com o boost ligado, e tambem com uma janela na frente
         if (t_sem_botao < 0) t_sem_botao = t;
         if (tem_botao && t - t_sem_botao > 20) tem_botao = false;
-        if (t - t_sem_botao > 300 && t - t_inventario < 5) disse_boost = -1e9;               // teve boost de verdade: avisa quando acabar
     }
+}
+
+int Avisos::faltas(double t) const {
+    int r = tem_botao && t - t_botao > BOTAO_S ? FALTA_BOOST : 0;
+    if (inventario) r |= (vagas[0].falta ? FALTA_AMULETO : 0) | (vagas[1].falta ? FALTA_ANEL : 0);
     return r;
 }
 
