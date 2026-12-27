@@ -1,4 +1,4 @@
-// O que acaba no meio da hunt e ninguem percebe: amuleto, anel e o boost de XP. So olha a imagem; o site mostra por escrito a quem pedir.
+// Amuleto, anel e boost de XP que acabaram. So olha a imagem; o site mostra por escrito a quem pedir.
 // Quem chama: a thread de leitura do filtro (plugin.cpp) e o teste (testar.cpp), com cada quadro. Sai faltas(), que vai no campo `lacks`
 // da mensagem para o site. Modelo, abrir() e procurar() servem tambem a lista.cpp, para achar o titulo do painel da party.
 #pragma once

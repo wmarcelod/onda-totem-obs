@@ -1,39 +1,36 @@
 # Segurança
 
-Se achar uma falha que alguém possa abusar, não coloque os detalhes em uma issue. Use a aba Security, em Report a vulnerability. Se essa
-opção não aparecer, abra uma issue dizendo só que quer falar de segurança e a gente combina por onde.
+Para relatar uma falha, use Report a vulnerability na aba Security. Se a opção não aparecer, abra uma issue sem os detalhes. Informe a versão do
+filtro e como reproduzir. Só a última versão recebe correção.
 
-Mande a versão do filtro, que aparece no fim das opções dele, e o que você fez. Só a última versão recebe correção.
+## Acesso
 
-## O que o filtro faz no computador
+O filtro roda dentro do OBS e lê só a imagem capturada. Não abre o processo do jogo e não envia tecla nem clique.
 
-Roda dentro do OBS e só olha a imagem que ele captura. Não abre o jogo, não lê a memória e não manda tecla nem clique.
+- Rede: só `totem.marcelod.com.br`, por HTTPS.
+- Disco: a pasta de instalação e `%LOCALAPPDATA%\onda-totem`.
+- Dados enviados: ver o [README](README.md#o-que-é-enviado).
 
-Só fala com `totem.marcelod.com.br`, por HTTPS, e a atualização vem de lá também. Grava na pasta onde foi instalado e em
-`%LOCALAPPDATA%\onda-totem`, onde ficam as versões baixadas.
-
-O que ele envia está no [README](README.md#o-que-é-enviado). A página é pública e a sala não tem senha: quem souber o nome consegue ver, e
-consegue mandar leitura falsa. Não mostre o nome da sala em live.
+A sala não tem senha. Quem souber o nome vê a pt e pode mandar leitura falsa.
 
 ## Atualização
 
-O filtro baixa a versão nova sozinho, e antes de usar confere a assinatura (ECDSA P-256, com a chave pública de `src/chave.h`). O número da
-versão também é assinado, então não dá para passar uma versão velha como nova. O arquivo é conferido de novo depois de gravado no disco, e
-fica travado até ser carregado.
+1. Baixa a versão nova de `totem.marcelod.com.br`, ao abrir o OBS e a cada 30 minutos.
+2. Confere a assinatura ECDSA P-256 com a chave pública de `src/chave.h`. O número da versão faz parte do que é assinado.
+3. Grava no disco, confere de novo e mantém o arquivo travado até carregar.
+4. Troca depois de 60 s sem totem por perto.
+5. Se o OBS cair duas vezes no primeiro minuto, volta para a versão anterior.
 
-Quem invadir o site ou a rede não consegue fazer o filtro rodar outro código, só consegue impedir a atualização. Se a minha chave privada
-for roubada, aí consegue. Ela não fica no site nem no GitHub.
+Sem a chave privada, quem controlar o site ou a rede só consegue impedir a atualização. A chave não fica no site nem no GitHub.
 
-A troca só acontece depois de 60 segundos sem totem por perto. Se a versão nova derrubar o OBS duas vezes no primeiro minuto, ele volta para a
-anterior. Para desligar, desmarque Atualizar sozinho.
+Para desligar, desmarque Atualizar sozinho.
 
 ## Instalador
 
-O exe e o ZIP não têm assinatura do Windows, por isso aparece o aviso. Baixe só da [página de versões](../../releases). Para conferir se o arquivo é
-o mesmo, compare com o SHA-256 que o GitHub mostra:
+O exe e o ZIP não têm assinatura do Windows. Baixe da [página de versões](../../releases) e compare o SHA-256 com o que o GitHub mostra:
 
 ```powershell
 Get-FileHash .\onda-totem-instalar.exe -Algorithm SHA256
 ```
 
-Ele copia um arquivo e termina. Só pede administrador se a versão antiga foi instalada por um.
+Ele copia a DLL e termina. Só pede administrador se a versão antiga foi instalada por um.

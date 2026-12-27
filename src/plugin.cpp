@@ -7,7 +7,7 @@
 //   leitor (`ler`)                    le o quadro (visao.cpp), junta com as leituras de antes (onda.cpp) e deixa a foto pronta
 //   carteiro (`entregar`)             acerta o relogio com o site e manda a leitura por HTTPS
 //   arquivista (`arquivar`)           manda o registro (diario.cpp), devagar e so na hora calma
-// O que sai do computador: a mensagem JSON de onda.cpp para /publish e, se a sala pede, o registro para /debug. Mais nada.
+// O que sai do computador: a mensagem JSON de onda.cpp para /publish e, se a sala pede, o registro para /debug.
 #define NOMINMAX
 #include <windows.h>
 #include <winhttp.h>
