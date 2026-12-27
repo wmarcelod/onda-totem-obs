@@ -14,11 +14,39 @@ São três threads além da de vídeo: leitura, envio e registro. Um quadro é c
 A leitura (`visao.cpp`) tira de cada quadro:
 
 - a janela do jogo, pela área que se mexe;
-- a posição no mapa, comparando a cor do chão com `chao.h`. O minimapa é a reserva;
+- a posição no mapa;
 - a pt, pelo escudo e pelo nome;
-- as magic walls, por modelo (`muro.h`);
-- a onda, quando as casas do cone ficam rosa no mesmo quadro;
+- as magic walls, por modelo (`muro.h`), a cada 0,1 s. Entram com duas leituras de nota acima de 0,74, ou uma acima de 0,85. Saem com três seguidas
+  da casa vazia (nota menor que 0,35);
+- a onda, comparando o rosa de cada casa com o de cerca de 0,1 s antes. Vale com 5 casas ou mais acesas no cone de um lado. A nota é a parte do cone
+  que acendeu menos 1,5 vez a parte de fora;
 - vida e mana (`lista.cpp`), amuleto, anel e boost (`avisos.cpp`).
+
+## Posição
+
+Duas fontes, nesta ordem:
+
+1. Chão da janela do jogo, contra o desenho de `chao.h` (só o andar 14, 2 x 2 pontos por casa). Cada ponto é dividido pelo brilho médio em volta, para
+   tirar a luz do personagem. A nota é a correlação, até 1.
+2. Minimapa, contra `mapa.h` (andares 13, 14 e 15), nos zooms 1, 2 e 4. A diferença é 1 menos a correlação. Ponto preto é área não explorada e fica fora
+   da conta.
+
+| Limite | Valor |
+|---|---|
+| nota do chão para aceitar um lugar | 0,42, e 0,12 acima do segundo melhor, duas vezes no mesmo canto |
+| nota do chão para continuar no lugar | 0,28; abaixo disso por 0,6 s, procura de novo |
+| diferença do minimapa para aceitar um lugar | 0,40 |
+| diferença do minimapa para continuar no lugar | 0,52; acima disso por 2 s, procura de novo |
+| troca de andar pelo minimapa, conferida a cada 0,4 s | diferença abaixo de 0,50 e 0,10 menor que a do andar atual |
+
+Ignorar o preto tem um custo: sala pequena é comparada com poucos pontos e pode bater com um trecho do mapa. Aconteceu em sala de boss, com 15% dos
+pontos e diferença de 0,24. Por isso o lugar que veio só do minimapa não gera hora de onda até ser confirmado por um destes:
+
+- o chão da janela, por 10 s a cada leitura;
+- diferença do minimapa menor que 0,05;
+- duas ondas vistas na hora já conhecida, com até 0,35 s de erro, ou três que concordem entre si, sem hora conhecida.
+
+Cada lugar novo achado pelo minimapa, inclusive em troca de andar, começa sem confirmação.
 
 ## Cálculo do dano
 
@@ -27,13 +55,14 @@ Em `onda.cpp`. Para cada pessoa e cada lado, testa se a casa está no cone e se 
 Uma magic wall só conta se foi vista nos últimos 3 s e tem menos de 14,8 s. Ela dura de 16 a 24 s, mas em Optional PvP cai quando alguém pisa.
 Em caso de dúvida, avisa.
 
-A hora da onda vem de duas ondas vistas na tela. Antes disso não envia nada.
-
-O minimapa de algumas salas de boss parece um pedaço do mapa do totem. Se o lugar veio só dele, o filtro espera o chão da janela confirmar, ou duas ondas na hora já conhecida (três, sem essa hora).
+A hora da onda vem das últimas 7 vistas na tela. Precisa de duas que deem a mesma hora para o lado norte, com até 0,35 s de diferença, e usa a mediana
+das que concordam. A margem de erro é metade da distância entre a mais adiantada e a mais atrasada, no mínimo 30 ms, mais 0,02 ms por segundo sem ver
+onda. Sem isso, ou sem lugar confirmado, não envia nada.
 
 ## Mensagem
 
-JSON de até 3 KB por HTTPS. Envia quando algo muda, até 10 vezes por segundo, e no mínimo uma vez por segundo.
+JSON de até 3 KB por HTTPS. Envia quando algo muda, com intervalo mínimo de 90 ms, e repete a cada 1 s sem mudança. Leitura com mais de 2 s não é
+enviada.
 
 | Campo | Conteúdo |
 |---|---|
