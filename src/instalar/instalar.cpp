@@ -23,6 +23,8 @@ static bool sair_do_caminho(const fs::path &p) {
     std::error_code e; if (!fs::exists(p, e) || DeleteFileW(p.c_str())) return true;
     return MoveFileExW(p.c_str(), (p.wstring() + L".velha" + std::to_wstring(GetTickCount64())).c_str(), 0);
 }
+// Tira a DLL de dentro deste programa (recurso FILTRO) e a poe em `destino`: grava ao lado, com outro nome, e so entao troca,
+// para nunca deixar meia DLL no lugar. Devolve 0 ou o erro do Windows.
 static DWORD copiar(const fs::path &destino, const fs::path &repetida) {
     HRSRC r = FindResourceW(nullptr, L"FILTRO", MAKEINTRESOURCEW(10)); auto d = r ? LockResource(LoadResource(nullptr, r)) : nullptr; DWORD n = r ? SizeofResource(nullptr, r) : 0, foi = 0;
     if (!d) return ERROR_RESOURCE_DATA_NOT_FOUND;
@@ -36,6 +38,9 @@ static DWORD copiar(const fs::path &destino, const fs::path &repetida) {
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR linha, int) {
+    // DLL, so as do proprio Windows. Sem isto, um arquivo com nome de DLL do sistema posto na mesma pasta deste programa (em geral
+    // a de Downloads) seria carregado por ele na hora de mostrar o aviso do fim, ou de pedir a permissao de administrador.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     const std::wstring pedido = linha; const bool quieto = pedido.find(L"/quieto") != std::wstring::npos, elevado = pedido.find(L"/copiar") != std::wstring::npos;
     const auto diz = [&](const wchar_t *t, UINT i) { if (!quieto && !elevado) MessageBoxW(nullptr, t, L"Onda do totem", MB_OK | MB_SETFOREGROUND | i); };
     const std::wstring dados = do_ambiente(L"ProgramData"); if (dados.empty()) return ERROR_PATH_NOT_FOUND;
@@ -43,6 +48,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR linha, int) {
     fs::path repetida = obs.empty() ? fs::path() : obs / L"obs-plugins" / L"64bit" / L"onda-totem.dll"; std::error_code e; if (!repetida.empty() && !fs::exists(repetida, e)) repetida.clear();
     const bool primeira = !fs::exists(destino, e) && repetida.empty();
     DWORD r = copiar(destino, repetida);
+    // sem permissao na pasta (a copia antiga foi posta por um administrador): roda de novo este mesmo programa, pedindo a permissao
     if (r == ERROR_ACCESS_DENIED && !elevado && !quieto) {
         wchar_t eu[600]; GetModuleFileNameW(nullptr, eu, 600); SHELLEXECUTEINFOW s{sizeof s}; s.fMask = SEE_MASK_NOCLOSEPROCESS; s.lpVerb = L"runas"; s.lpFile = eu; s.lpParameters = L"/copiar"; s.nShow = SW_SHOWNORMAL;
         if (ShellExecuteExW(&s) && s.hProcess) WaitForSingleObject(s.hProcess, INFINITE), GetExitCodeProcess(s.hProcess, &r), CloseHandle(s.hProcess); else r = GetLastError();

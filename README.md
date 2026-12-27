@@ -34,6 +34,9 @@ O filtro se atualiza sozinho. Quando o OBS abre e a cada 30 minutos, ele pergunt
 de quem fez o filtro e troca, sem fechar o OBS e só longe de totem. Se a versão nova derrubar o OBS duas vezes, ele volta para a anterior.
 Para desligar, desmarque **Atualizar sozinho** no filtro.
 
+Como tudo funciona, da imagem ao apito, está em [ARQUITETURA.md](ARQUITETURA.md). Como a atualização é conferida, o que sai do
+computador e como relatar um problema de segurança, em [SECURITY.md](SECURITY.md).
+
 ## O que ele precisa ver
 
 - O jogo inteiro na fonte, sem outra janela na frente. O filtro vai na fonte do jogo, não na cena.
@@ -86,7 +89,7 @@ não manda nada disto. Na sala que pede vão:
 - de cada onda: o que o filtro disse de cada pessoa da party, por onde ela andou nos segundos em volta (em casas a partir de você, sem a
   posição no mapa), a vida dela, as magic walls e se a casa acendeu;
 - de cada minuto: quanto levou cada etapa da leitura e do envio, a resolução, quantos núcleos o processador tem e os estados do filtro;
-- quando o aviso errou, três imagens pequenas (480 x 352) da janela do jogo, só a parte do mapa. O que estiver escrito em cima dela, como nomes e falas, aparece.
+- quando o que o filtro disse de alguém não bate com o que a onda fez, ou quando ele não tinha dito nada de quem estava na tela: três imagens pequenas (480 x 352) da janela do jogo, só a parte do mapa. O que estiver escrito em cima dela, como nomes e falas, aparece.
 
 Fica guardado na memória até uma hora calma (longe do totem, ou com ninguém na linha da próxima onda) e vai devagar, para não atrasar o aviso.
 Não aparece na página: só quem cuida do site lê, e é apagado em 14 dias. Quando a sala pede, **Atualizar o estado** mostra a linha **Registro**.
@@ -125,7 +128,10 @@ A DLL e o instalador saem em `build\obj`.
 | `src/diario.cpp` | o registro de cada onda, para as salas que pedem |
 | `src/avisos.cpp` | percebe quando acaba o amuleto, o anel ou o boost de XP |
 | `src/mapa.h`, `src/chao.h`, `src/muro.h`, `src/avisos_modelos.h` | o mapa em volta dos totens, as fases da magic wall e os pedaços da tela que os avisos procuram |
+| `src/recorte.h` | copia para a leitura só os pedaços do quadro que ela usa |
+| `src/nucleo.h` | o contrato entre a casca e o miolo |
 | `src/testar.cpp` | mede a leitura em um vídeo, sem o OBS |
+| `src/testar_recorte.cpp` | testa `recorte.h`, também sem o OBS |
 
 ## Licença
 

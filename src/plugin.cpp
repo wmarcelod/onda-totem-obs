@@ -1,6 +1,13 @@
 // Filtro do OBS: le a captura do jogo e manda para o site quem vai tomar o dano da onda do totem. So olha a imagem que o OBS
 // ja tem; nao abre o jogo e nao guarda video. Para a sala que pede, manda depois, na hora calma, o registro: tempos, estados e o que disse de cada
 // onda, com tres imagens da janela do jogo quando o aviso errou.
+//
+// Quem chama: a casca (casca.cpp), pela tabela NUCLEO do fim deste arquivo. Cada filtro tem tres threads, alem da de video do OBS:
+//   video do OBS (`quadro`, `pegar`)  copia o quadro, ou so os pedacos dele que a leitura usa, a cada 50 ms
+//   leitor (`ler`)                    le o quadro (visao.cpp), junta com as leituras de antes (onda.cpp) e deixa a foto pronta
+//   carteiro (`entregar`)             acerta o relogio com o site e manda a leitura por HTTPS
+//   arquivista (`arquivar`)           manda o registro (diario.cpp), devagar e so na hora calma
+// O que sai do computador: a mensagem JSON de onda.cpp para /publish e, se a sala pede, o registro para /debug. Mais nada.
 #define NOMINMAX
 #include <windows.h>
 #include <winhttp.h>
@@ -16,6 +23,7 @@
 #include "versao.h"
 #include "avisos.h"
 #include "diario.h"
+#include "recorte.h"
 
 static const char *SITE = "https://totem.marcelod.com.br/publish";
 static const uint64_t CADA_NS = 50'000'000;          // um quadro a cada 50 ms
@@ -49,7 +57,9 @@ struct Correio {
         if (sessao) WinHttpSetTimeouts(sessao, 2000, 2000, 2000, 2000), ligacao = WinHttpConnect(sessao, host, c.nPort, 0);
         return ligacao != nullptr;
     }
-    // o status da resposta, ou 0 sem rede. Toda resposta tambem acerta o relogio
+    // o status da resposta, ou 0 sem rede. Toda resposta tambem acerta o relogio: o site diz quando recebeu e quando respondeu
+    // (ms do relogio dele), e daqui sai a ida e volta sem o tempo que ele gastou, e a diferenca entre os dois relogios supondo
+    // a ida igual a volta. `codigo` vai no cabecalho Authorization: e o codigo de quem transmite ou o nome da sala
     int mandar(const std::string &codigo, const std::string &corpo, const wchar_t *onde = nullptr) {
         HINTERNET r = WinHttpOpenRequest(ligacao, L"POST", onde ? onde : caminho.c_str(), nullptr, nullptr, nullptr, seguro ? WINHTTP_FLAG_SECURE : 0);
         if (!r) return 0;
@@ -69,6 +79,7 @@ struct Correio {
             }
         }
         volta = agora() * 1000 - saiu;
+        // a resposta traz os nomes como o site os escreve (ate 12, de ate 30 letras): a leitura passa a preferi-los
         if (status == 200) if (size_t i = texto.find("\"names\""); i != std::string::npos && (i = texto.find('[', i)) != std::string::npos) {
             nomes.clear();
             for (size_t f = texto.find(']', i), a; (a = texto.find('"', i)) < f && nomes.size() < 12; ) {
@@ -162,7 +173,8 @@ struct Filtro {
         obs_enter_graphics(); gs_texrender_destroy(desenho); gs_stagesurface_destroy(copia); obs_leave_graphics();
     }
 
-    // na thread de video do OBS: pede a copia num quadro e pega no seguinte, para nao esperar a placa
+    // na thread de video do OBS: pede a copia num quadro e pega no seguinte, para nao esperar a placa. So fontes de 600 x 400
+    // a 7680 x 4320 pontos sao lidas
     void quadro() {
         obs_source_t *alvo = obs_filter_get_target(fonte);
         if (!alvo) return;
@@ -184,15 +196,17 @@ struct Filtro {
         }
         gs_blend_state_pop();
     }
+    // a copia que a placa terminou vai para a memoria da leitura: o quadro inteiro, ou so os pedacos pedidos (recorte.h)
     void pegar() {
         std::unique_lock l(tranca, std::try_to_lock); if (!l) return;     // a leitura esta trocando de quadro: fica para o proximo
         uint8_t *p; uint32_t passo; if (!gs_stagesurface_map(copia, &p, &passo)) return;
         size_t cabe = (size_t)w * h * 4; bool tudo = quer_tudo || partes.empty() || novo.size() != cabe || nw != (int)w; if (novo.size() != cabe) novo.resize(cabe);
-        std::vector<RECT> v = tudo ? std::vector<RECT>{{0, 0, (LONG)w, (LONG)h}} : partes;
-        for (auto &r : v) for (LONG y = r.top; y < r.bottom; y++) memcpy(&novo[((size_t)y * w + r.left) * 4], p + (size_t)y * passo + r.left * 4, (size_t)(r.right - r.left) * 4);
+        copiar_partes(novo.data(), p, passo, w, h, tudo ? std::vector<RECT>{{0, 0, (LONG)w, (LONG)h}} : partes);
         gs_stagesurface_unmap(copia); nw = w; nh = h; nt = t_copia / 1e9; veio_tudo = tudo; tem = true; l.unlock(); chegou.notify_one();
     }
 
+    // a thread do leitor: espera um quadro, le, e diz ao carteiro. Tambem decide quais pedacos do proximo quadro quer, e
+    // ate quando ha calma para mandar o registro
     void ler() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); nucleo_rapido();
         Visao visao; Painel painel; Avisos avisos; Lista lista; Diario diario; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito; int falta = 0;
@@ -235,6 +249,8 @@ struct Filtro {
         }
     }
 
+    // a thread do carteiro. Respostas do site: 401 codigo recusado, 409 o codigo esta em uso em outro lugar, 410 leitura velha
+    // (o relogio e acertado de novo), 423 sala cheia, 429 depressa demais. Depois de cada uma espera a `folga`, em segundos
     void entregar() {
         nucleo_rapido(); Correio c; std::string dito, antes; double mandado = -1e9, folga = 0, espera = 0; bool no_ar = false;
         auto fim = [&](const std::string &cod) { if (no_ar) c.mandar(cod, "{\"id\":\"" + id + "\",\"rank\":0,\"end\":true}"); no_ar = false; };
@@ -322,6 +338,7 @@ static std::string sala_de(std::string s) {
 }
 static bool nome_de_sala(const std::string &s) { return s.size() >= 3 && s.size() <= 24 && s.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == std::string::npos; }
 
+// As opcoes do filtro, a cada mudanca. O codigo so leva letras e sinais sem espaco; um nome de sala escrito vale mais que o codigo.
 static void configurar(void *d, obs_data_t *s) {
     auto f = (Filtro *)d; std::string c = obs_data_get_string(s, "codigo"), limpo; for (char k : c) if (k > 32 && k < 127) limpo += k;
     std::string sala = sala_de(obs_data_get_string(s, "sala")), site = obs_data_get_string(s, "endereco"), pagina;
@@ -334,6 +351,7 @@ static void configurar(void *d, obs_data_t *s) {
     f->avisar = obs_data_get_bool(s, "avisar"); f->imagens = obs_data_get_bool(s, "imagens"); f->registra = obs_data_get_bool(s, "registro");
     std::lock_guard l(f->t_foto); if (f->codigo != limpo) f->codigo = limpo, f->mudou = agora(); f->pagina = pagina; f->endereco = obs_data_get_string(s, "endereco");
 }
+// O que a casca chama, na ordem de nucleo.h: criar, destruir, configurar, padroes, opcoes, botao, quadro e ocupado.
 static const Nucleo NUCLEO = {
     sizeof(Nucleo), VERSAO_NUMERO,
     [](obs_data_t *s, obs_source_t *f) -> void * { auto n = new Filtro(f); configurar(n, s); return n; },

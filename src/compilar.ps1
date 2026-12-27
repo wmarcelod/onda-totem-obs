@@ -1,5 +1,7 @@
 param([string]$Saida = (Join-Path $env:TEMP 'onda-totem'), [string[]]$Mais = @())
 # Compila o filtro com o MSVC, sem runtime a instalar. A biblioteca de importacao sai da lista de funcoes da obs.dll.
+# Entra: esta pasta. Sai, em <Saida>\obj: onda-totem.dll (casca e miolo juntos) e onda-totem-instalar.exe (com a DLL dentro).
+# A DLL que sai daqui ainda nao tem assinatura: quem assina e quem publica, com a chave que fica fora do repositorio.
 $ErrorActionPreference = 'Stop'
 $O = $PSScriptRoot; $D = $Saida
 $M = (Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*", "$env:ProgramFiles\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*" -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1).FullName
@@ -12,7 +14,8 @@ lib /nologo /machine:x64 /def:"$D\obj\obs.def" /out:"$D\obj\obs.lib" | Out-Null
 cl /nologo /std:c++20 /O2 /MT /EHsc /W3 /utf-8 /LD @Mais "$O\casca.cpp" "$O\plugin.cpp" "$O\visao.cpp" "$O\onda.cpp" "$O\diario.cpp" "$O\avisos.cpp" "$O\lista.cpp" /Fo"$D\obj\" /Fe"$D\obj\onda-totem.dll" /link "$D\obj\obs.lib" gdi32.lib winhttp.lib bcrypt.lib ole32.lib windowscodecs.lib
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $env:PATH = "$K\bin\$V\x64;$env:PATH"                # o instalador leva a DLL dentro dele
+# /dependentloadflag:0x800: as DLLs de que o instalador depende so sao procuradas na pasta do Windows, nunca ao lado dele
 rc /nologo /i "$D\obj" /i "$O\instalar" /fo "$D\obj\instalar.res" "$O\instalar\instalar.rc"
-cl /nologo /std:c++20 /O2 /MT /EHsc /W3 /utf-8 "$O\instalar\instalar.cpp" /Fo"$D\obj\instalar.obj" /Fe"$D\obj\onda-totem-instalar.exe" /link "$D\obj\instalar.res" /manifest:no user32.lib shell32.lib advapi32.lib /subsystem:windows
+cl /nologo /std:c++20 /O2 /MT /EHsc /W3 /utf-8 "$O\instalar\instalar.cpp" /Fo"$D\obj\instalar.obj" /Fe"$D\obj\onda-totem-instalar.exe" /link "$D\obj\instalar.res" /manifest:no /dependentloadflag:0x800 user32.lib shell32.lib advapi32.lib /subsystem:windows
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Get-Item "$D\obj\onda-totem.dll", "$D\obj\onda-totem-instalar.exe" | Select-Object FullName, Length

@@ -1,13 +1,16 @@
 // So o que este filtro usa da biblioteca do OBS (obs.dll, 28 ou mais novo), declarado aqui para nao depender do codigo fonte dele.
+// Quem inclui: nucleo.h e, por ele, casca.cpp e plugin.cpp. Os nomes das funcoes, a ordem dos campos e os numeros tem de ser os do OBS.
 #pragma once
 #include <cstddef>
 #include <cstdint>
 
-#define OBS_DLL extern "C" __declspec(dllimport)
+#define OBS_DLL extern "C" __declspec(dllimport)     // uma funcao que vem de obs.dll
+// tipos do OBS: aqui so passam ponteiros para eles
 struct obs_source_t; struct obs_data_t; struct obs_properties_t; struct obs_property_t; struct obs_module_t;
 struct gs_effect_t; struct gs_texrender_t; struct gs_stagesurf_t; struct gs_texture_t;
-struct vec4 { alignas(16) float v[4]; };
+struct vec4 { alignas(16) float v[4]; };             // quatro numeros alinhados em 16 bytes; aqui, a cor que gs_clear recebe
 
+// O que um filtro diz de si ao OBS: o nome, o tipo e as funcoes que o OBS chama. casca.cpp preenche e registra.
 struct obs_source_info {                             // ate onde interessa: o registro recebe o tamanho
     const char *id; int type; uint32_t output_flags;
     const char *(*get_name)(void *);
@@ -21,9 +24,14 @@ struct obs_source_info {                             // ate onde interessa: o re
     void (*video_tick)(void *, float);
     void (*video_render)(void *, gs_effect_t *);
 };
+// Os numeros que o OBS da a cada opcao usada aqui, com nomes daqui: tipo de fonte, saida, formato de cor, profundidade, mistura, limpeza,
+// tipo do campo de texto das opcoes e nivel da linha no log.
 enum { TIPO_FILTRO = 1, SAIDA_VIDEO = 1 << 0, COR_BGRA = 5, SEM_PROFUNDIDADE = 0, MISTURA_ZERO = 0, MISTURA_UM = 1, LIMPA_COR = 1,
        TEXTO_COMUM = 0, TEXTO_SENHA = 1, TEXTO_AVISO = 3, LOG_AVISO = 200, LOG_NORMAL = 300 };
 
+// obs_*: a fonte, os ajustes guardados e os campos da janela de opcoes. gs_*: desenhar a fonte numa textura e copiar a imagem para a
+// memoria; obs_enter_graphics e obs_leave_graphics: para usar as gs_* fora da thread de video. os_gettime_ns: o relogio, em ns.
+// blog: uma linha no log do OBS.
 OBS_DLL void obs_register_source_s(const obs_source_info *, size_t);
 OBS_DLL void obs_source_skip_video_filter(obs_source_t *);
 OBS_DLL obs_source_t *obs_filter_get_target(const obs_source_t *);

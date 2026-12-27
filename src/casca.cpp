@@ -1,5 +1,18 @@
 // A parte instalada, que nao muda: registra o filtro no OBS e entrega o trabalho ao miolo. O miolo e o desta DLL ou um mais novo:
 // a casca pergunta ao site se ha versao nova, baixa, confere a assinatura e troca sem fechar o OBS, fora da hora da onda.
+//
+// Quem chama: o OBS, que carrega esta DLL da pasta de plugins e chama obs_module_load; dai em diante, as funcoes do filtro que ela registra.
+// O miolo (plugin.cpp) e alcancado so pela tabela de nucleo.h.
+//
+// A atualizacao, passo a passo (uma thread propria, `vigiar`):
+//   1. ao abrir o OBS e a cada 30 min, le `filtro/versao.txt` no mesmo site para onde o filtro envia (HTTPS);
+//   2. se o numero e maior que o do miolo em uso, baixa `filtro/onda-totem-X.Y.Z.dll` (8 MB no maximo) para a memoria;
+//   3. confere a assinatura com a chave publica de chave.h, que vai dentro desta DLL. O numero da versao esta dentro do que foi
+//      assinado: um arquivo antigo, mesmo bem assinado, nao passa por novo. Sem assinatura valida, nada e gravado;
+//   4. grava em %LOCALAPPDATA%\onda-totem\, confere de novo o arquivo gravado e so entao o carrega, com ele preso entre as duas coisas;
+//   5. espera nao haver totem por perto ha 60 s e troca o miolo de todos os filtros abertos;
+//   6. no primeiro minuto a versao esta em prova (`em-prova.txt`): se o OBS cair duas vezes nesse tempo, ela nao e mais aberta.
+// O site nao consegue fazer a casca rodar um codigo que o autor nao assinou. O que ele consegue e nao oferecer a versao nova.
 #define NOMINMAX
 #include <windows.h>
 #include <bcrypt.h>
@@ -26,7 +39,10 @@ static const int CADA = 1800, PROVA = 60, FOLGA = 10;     // segundos: entre per
 #endif
 namespace fs = std::filesystem;
 
+// Um filtro posto numa fonte do OBS: o miolo que o atende agora (`n`), o que esse miolo criou para ele (`dentro`) e as duas opcoes
+// que a casca le por conta propria: se pode atualizar sozinho e para que site envia (de onde tambem vem a atualizacao).
 struct Casca { obs_source_t *fonte; std::mutex tranca; const Nucleo *n; void *dentro; bool sozinho; std::string endereco; };
+// O que vale para o processo inteiro: os filtros abertos, o miolo em uso e os avisos para a thread que vigia.
 struct Geral {
     std::mutex tranca; std::set<Casca *> filtros; const Nucleo *atual = onda_totem_nucleo();       // `tranca` antes da tranca de cada filtro, nunca depois
     std::atomic<bool> saindo{false}, em_prova{false}; std::mutex t_sono; std::condition_variable sono;
@@ -43,6 +59,8 @@ static std::string texto(const fs::path &p) { std::ifstream f(p); std::string s;
 static std::string por_extenso(uint32_t v) { return std::to_string(v / 1000000) + "." + std::to_string(v / 1000 % 1000) + "." + std::to_string(v % 1000); }
 
 // ------------------------------------------------------------------ assinatura: DLL + versao (4 bytes) + ECDSA P-256 (64) + "ONDA-SIG"
+// Devolve a versao assinada (1005001 = 1.5.1), ou 0 se a assinatura nao e da chave de chave.h. O que se assina e o SHA-256 de
+// tudo ate a versao, inclusive; os 72 bytes do fim (assinatura e marca) ficam de fora.
 static uint32_t conferir(const std::string &d) {
     if (d.size() < 4096 || memcmp(d.data() + d.size() - 8, "ONDA-SIG", 8)) return 0;
     const size_t n = d.size() - 72; UCHAR h[32]; uint32_t v = 0; bool ok = false; BCRYPT_ALG_HANDLE a = nullptr, e = nullptr; BCRYPT_KEY_HANDLE k = nullptr;
@@ -53,7 +71,8 @@ static uint32_t conferir(const std::string &d) {
     if (k) BCryptDestroyKey(k); if (a) BCryptCloseAlgorithmProvider(a, 0); if (e) BCryptCloseAlgorithmProvider(e, 0);
     memcpy(&v, d.data() + n - 4, 4); return ok ? v : 0;
 }
-// o arquivo fica preso entre a conferencia e a carga: ninguem troca por outro no meio
+// o arquivo fica preso entre a conferencia e a carga: ninguem troca por outro no meio. As DLLs de que ele depende so sao
+// procuradas na pasta do OBS e na do Windows, nunca ao lado dele. O miolo precisa dizer a mesma versao que foi assinada.
 static const Nucleo *abrir(const fs::path &p) {
     HANDLE f = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); const Nucleo *n = nullptr;
     if (uint32_t v = conferir(ler_tudo(f)))
@@ -105,6 +124,7 @@ static std::string origem() {                         // ao lado do endereco par
 }
 static bool ocupados() { std::lock_guard l(g.tranca); for (auto c : g.filtros) { std::lock_guard m(c->tranca); if (c->n->ocupado(c->dentro)) return true; } return false; }
 
+// Pergunta ao site, baixa e confere. Devolve o miolo novo ja carregado, ou nullptr (nada novo, sem rede, ou recusado).
 static const Nucleo *procurar() {
     std::string de = origem(); if (de.empty()) return nullptr;
     auto t = baixar(de + "versao.txt", 100); unsigned x, y, z; if (!t || sscanf_s(t->c_str(), "%u.%u.%u", &x, &y, &z) != 3 || y > 999 || z > 999) return nullptr;
@@ -116,6 +136,7 @@ static const Nucleo *procurar() {
     fs::rename(parte, p, e); if (e) return nullptr;
     blog(LOG_NORMAL, "[onda-totem] versao %s baixada", por_extenso(v).c_str()); return abrir(p);
 }
+// Cria, no miolo novo, um filtro para cada um dos abertos, com as mesmas opcoes, e so depois desfaz os do miolo velho.
 static void trocar(const Nucleo *novo) {
     std::vector<std::pair<const Nucleo *, void *>> velhos;
     {
@@ -128,6 +149,7 @@ static void trocar(const Nucleo *novo) {
     for (auto &[n, d] : velhos) n->destruir(d);       // fora das trancas: ele espera as proprias threads e a placa de video
     blog(LOG_NORMAL, "[onda-totem] agora na versao %s, sem fechar o OBS", por_extenso(novo->versao).c_str());
 }
+// A thread da atualizacao: acorda a cada segundo (ou a cada FOLGA, com uma versao pronta a espera da hora calma).
 static void vigiar() {
     using relogio = std::chrono::steady_clock; auto pergunta = relogio::now(), desde = pergunta; const Nucleo *pronta = nullptr;
     while (true) {
@@ -149,6 +171,7 @@ extern "C" __declspec(dllexport) uint32_t obs_module_ver() { return 28u << 24; }
 extern "C" __declspec(dllexport) const char *obs_module_name() { return "Onda do totem"; }
 extern "C" __declspec(dllexport) const char *obs_module_description() { return "Mostra no site quem da party vai tomar o dano da onda do totem, pela imagem do jogo."; }
 extern "C" __declspec(dllexport) void obs_module_unload() { { std::lock_guard l(g.t_sono); g.saindo = true; } g.sono.notify_all(); aprovar(); }
+// O OBS chama uma vez, ao carregar a DLL: escolhe o miolo, registra o filtro "Onda do totem" e liga a thread da atualizacao.
 extern "C" __declspec(dllexport) bool obs_module_load() {
     HMODULE eu = nullptr; GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)&obs_module_load, &eu);
     escolher();

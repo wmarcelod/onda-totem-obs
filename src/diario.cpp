@@ -1,17 +1,21 @@
+// O registro de cada onda: perto da hora dela guarda o que o filtro dizia de cada pessoa e o que cada quadro mostra; depois acha o quadro
+// em que o cone acendeu e diz quem a onda pegou. Quem chama: Diario::ver, com cada quadro lido (plugin.cpp e testar.cpp). Sai o Registro,
+// com o miolo do JSON e, se o aviso errou, tres imagens da janela do jogo.
 #include "diario.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
-static const double DIZ[] = {1, .5, .15}, OLHA[] = {-.5, .1, .6};        // segundos antes da onda em que anoto o que disse; e em que tiro cada imagem
-static const double ANTES = .5, DEPOIS = 1.1, FECHA = 1.2;               // onde a onda pode acender em volta da hora prevista
+static const double DIZ[] = {1, .5, .15}, OLHA[] = {-.5, .1, .6};        // segundos antes da onda em que anoto o que disse; e segundos depois dela (negativo: antes) em que tiro cada imagem
+static const double ANTES = .5, DEPOIS = 1.1, FECHA = 1.2;               // segundos: de quanto antes a quanto depois da hora prevista a onda pode acender; e quando a conta dela e fechada
 
 std::string Tempos::resumo() {
     if (v.empty()) return "null";
     std::sort(v.begin(), v.end()); char b[60]; snprintf(b, sizeof b, "[%.1f,%.1f,%.0f]", v[v.size() / 2], v[v.size() * 9 / 10], v.back()); v.clear(); return b;
 }
 
+// A janela do jogo reduzida a LARGURA x ALTURA, em BGR: cada ponto e a media dos pontos do quadro que caem nele.
 static Registro::Foto tirar(const Quadro &q, const Visao::Ret &j, double t) {
     const int L = Registro::LARGURA, A = Registro::ALTURA; Registro::Foto f{t, std::vector<uint8_t>((size_t)L * A * 3)};
     for (int y = 0; y < A; y++) {
@@ -25,9 +29,12 @@ static Registro::Foto tirar(const Quadro &q, const Visao::Ret &j, double t) {
     return f;
 }
 
+// Com cada quadro lido. Comeca a acompanhar uma onda quando falta pouco mais de 1 s para ela; dai em diante guarda cada quadro, anota nas
+// horas de DIZ o que o filtro dizia de cada pessoa e tira as imagens nas horas de OLHA. FECHA segundos depois da onda, fecha a conta.
 void Diario::ver(const Quadro &q, double t, const Leitura &r, const Visao &v, const Painel &p, bool imagens, double gasto) {
     gastos.por(gasto);
-    if (alvo && t > alvo->t + FECHA) { if (t < alvo->t + FECHA + 1) fechar(v.mapa, p); alvo.reset(); }
+    if (alvo && t > alvo->t + FECHA) { if (t < alvo->t + FECHA + 1) fechar(v.mapa, p); alvo.reset(); }      // com mais de 1 s de atraso, a conta nao e feita
+    // a onda entra em conta quando faltam de DIZ[0] + .1 a .05 s; enquanto a hora prevista muda menos de 1 s, e a mesma onda
     auto o = p.proxima(t);
     if (o && o->t - t < DIZ[0] + .1 && o->t - t > .05 && (!alvo || std::abs(alvo->t - o->t) < 1)) {      // ate perto da onda a hora dela ainda se acerta
         if (!alvo) ditos.clear(), quadros.clear(), fotos.clear(), eu.reset();
@@ -37,6 +44,7 @@ void Diario::ver(const Quadro &q, double t, const Leitura &r, const Visao &v, co
     Quadrinho k{t, {}, {}}; if (!v.rosas.empty() && v.rosas.back().t == t) k.rosa = v.rosas.back().v;
     for (auto &g : r.gente) if (!g.nome.empty()) k.gente[g.nome] = {g.casa, g.eu && p.minha.vida >= 0 ? p.minha.vida : g.vida};
     double falta = alvo->t - t;
+    // o dito: 1 se a onda deste lado pega a casa da pessoa, 0 se nao. Ficam tambem as magic walls e a minha casa dessa hora
     if (ditos.size() < std::size(DIZ) && falta > .05 && falta <= DIZ[ditos.size()]) {
         Dito d{falta, {}}; for (auto &g : r.gente) if (!g.nome.empty()) d.gente[g.nome] = {g.casa, p.lados(g.casa, v.mapa, *alvo) >> alvo->lado & 1};
         ditos.push_back(d); muros = p.muros; eu = r.eu;
@@ -45,13 +53,19 @@ void Diario::ver(const Quadro &q, double t, const Leitura &r, const Visao &v, co
     quadros.push_back(std::move(k));
 }
 
+// Fecha a conta de uma onda. Acha o quadro em que o cone acendeu, ve que casas acenderam, escolhe as magic walls que melhor explicam o
+// desenho e, com elas, diz quem a onda pegou. Compara com o ultimo dito de cada pessoa e escreve o miolo do JSON.
 void Diario::fechar(const Mapa &mapa, const Painel &p) {
     if (ditos.empty() || !eu) return;
     // o quadro em que o cone acende: todas as casas dele ficam rosa juntas; ao redor dele, as que acenderam um quadro antes ou depois
+    // acesas: as casas do quadro i com rosa acima de 1 e mais de .8 acima do que tinham num quadro de .08 a .3 s antes
     auto acesas = [&](size_t i, std::set<Casa> &s) {
         const Quadrinho *ref = nullptr; for (size_t j = 0; j < i; j++) if (double d = quadros[i].t - quadros[j].t; d >= .08 && d < .3) ref = &quadros[j];
         if (!ref) return; for (auto &[c, x] : quadros[i].rosa) if (auto k = ref->rosa.find(c); x > 1 && k != ref->rosa.end() && x - k->second > .8f) s.insert(c);
     };
+    // Em cada quadro de ANTES a DEPOIS da hora prevista: dentro e fora sao as casas na tela, no cone deste lado (sem magic wall) e fora
+    // dele; sim e sobra, as que acenderam. A nota e a parte do cone que acendeu, menos 1,5 vez a parte de fora que acendeu. Vale o quadro
+    // de maior nota, se ela passa de .08 e 4 casas ou mais do cone acenderam.
     double melhor = .08; size_t onde = quadros.size(); int cone = 0;
     for (size_t i = 0; i < quadros.size(); i++) {
         if (double d = quadros[i].t - alvo->t; d < -ANTES || d > DEPOIS || quadros[i].rosa.empty()) continue;
@@ -61,6 +75,8 @@ void Diario::fechar(const Mapa &mapa, const Painel &p) {
     }
     std::set<Casa> s; if (onde < quadros.size()) for (size_t i = onde ? onde - 1 : 0; i < std::min(quadros.size(), onde + 3); i++) acesas(i, s);
     // uma casa sozinha pode ter acendido por uma magia: quem diz onde a onda passou e o desenho inteiro, com as paredes que melhor o explicam
+    // casas: as do cone que estavam na tela. paredes: ate 5 magic walls que tirariam alguma delas do cone. Com 6 casas ou mais, prova todas
+    // as combinacoes de paredes de pe e fica com a que acerta mais casas, acesas e apagadas. explica: a parte das casas que ela acertou
     std::vector<Casa> casas, paredes; if (onde < quadros.size()) for (auto &[c, x] : quadros[onde].rosa) if (mapa.pega(c, alvo->lado, {})) casas.push_back(c);
     for (auto i = s.begin(); i != s.end();) i = mapa.pega(*i, alvo->lado, {}) ? std::next(i) : s.erase(i);
     for (auto &[w, m] : muros) if (paredes.size() < 5 && std::any_of(casas.begin(), casas.end(), [&](const Casa &c) { return !mapa.pega(c, alvo->lado, {w}); })) paredes.push_back(w);
@@ -70,7 +86,9 @@ void Diario::fechar(const Mapa &mapa, const Painel &p) {
         int certas = 0; for (auto &c : casas) certas += mapa.pega(c, alvo->lado, w) == (s.count(c) > 0);
         if (double e = (double)certas / casas.size(); e > explica) explica = e, de_pe = w;
     }
-    const bool claro = explica >= .8;
+    const bool claro = explica >= .8;                // abaixo de 80% nao se diz quem a onda pegou
+    // De cada pessoa: said, o que foi dito em cada hora de DIZ (1, 0 ou null); at, a casa em relacao a minha no quadro da onda; hit, se a
+    // onda a pegou (null: nao se sabe); hp, a ultima vida lida ate .1 s antes da onda e a menor dai ate 1 s depois (-1: nao se sabe)
     Registro f; f.t = alvo->t; f.lado = alvo->lado; std::string g, w; char b[160];
     std::set<std::string> nomes; for (auto &d : ditos) for (auto &[n, x] : d.gente) nomes.insert(n);
     if (onde < quadros.size()) for (auto &[n, x] : quadros[onde].gente) nomes.insert(n);
@@ -80,7 +98,7 @@ void Diario::fechar(const Mapa &mapa, const Painel &p) {
         const std::pair<Casa, int> *aqui = nullptr; if (onde < quadros.size()) if (auto i = quadros[onde].gente.find(n); i != quadros[onde].gente.end()) aqui = &i->second;
         int tomou = aqui && claro ? (int)mapa.pega(aqui->first, alvo->lado, de_pe) : -1, v0 = -1, v1 = -1;
         for (auto &k : quadros) if (auto i = k.gente.find(n); i != k.gente.end() && i->second.second >= 0) { if (k.t < alvo->t - .1) v0 = i->second.second; else if (k.t < alvo->t + 1) v1 = v1 < 0 ? i->second.second : std::min(v1, i->second.second); }
-        f.errou |= tomou >= 0 && tomou != ultimo;
+        f.errou |= tomou >= 0 && tomou != ultimo;    // o ultimo dito nao bateu com o que a onda fez
         std::string casa = "null"; if (aqui) snprintf(b, sizeof b, "[%d,%d]", aqui->first[0] - (*eu)[0], aqui->first[1] - (*eu)[1]), casa = b;
         snprintf(b, sizeof b, "\"hit\":%s,\"hp\":[%d,%d]}", tomou < 0 ? "null" : tomou ? "1" : "0", v0, v1);
         // por onde andou e como a vida mexeu, em ms da onda: so quando muda
@@ -97,9 +115,11 @@ void Diario::fechar(const Mapa &mapa, const Painel &p) {
         const bool mede = claro && std::count(paredes.begin(), paredes.end(), c);
         snprintf(b, sizeof b, "%s[%d,%d,%.2f,%.2f,%d,%s]", w.empty() ? "" : ",", c[0] - (*eu)[0], c[1] - (*eu)[1], m.nasceu < 0 ? -1. : alvo->t - m.nasceu, alvo->t - m.visto, (int)p.muro_vale(c, alvo->t), mede ? de_pe.count(c) ? "1" : "0" : "null"); w += b;
     }
+    // cone: as casas do cone na tela e quantas acenderam. fit: o `explica` de cima. delay: segundos da hora prevista ate o quadro em que
+    // acendeu (-9: nao acendeu na tela). ms: o resumo dos tempos de leitura. reads: quantas leituras
     const int lidos = (int)gastos.v.size();
     snprintf(b, sizeof b, ",\"side\":%d,\"cone\":[%d,%d],\"fit\":%.2f,\"delay\":%.2f,\"ms\":%s,\"reads\":%d,", alvo->lado, cone, (int)s.size(), explica, onde < quadros.size() ? quadros[onde].t - alvo->t : -9., gastos.resumo().c_str(), lidos);
-    f.dados = b + ("\"people\":[" + g + "],\"walls\":[" + w + "]"); if (f.errou) f.fotos = std::move(fotos);
+    f.dados = b + ("\"people\":[" + g + "],\"walls\":[" + w + "]"); if (f.errou) f.fotos = std::move(fotos);      // as imagens so vao quando errou
     feito = std::move(f);
 }
 
