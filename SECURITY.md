@@ -34,7 +34,7 @@ Duas coisas para saber antes de usar:
 
 Imagem só sai do computador no caso do [Registro](README.md#registro): só para salas que pedem, e só de uma onda em que o que o filtro
 disse de alguém não bateu com o que aconteceu. São três imagens pequenas da janela do jogo, que ficam no servidor por 14 dias e não
-aparecem em página nenhuma. Há uma opção no filtro para não mandar.
+aparecem em página nenhuma. Há uma opção no filtro para não mandar: desmarcada, nenhuma imagem sai mais, nem as que esperavam na fila.
 
 ## Como uma atualização é conferida
 

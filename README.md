@@ -93,7 +93,8 @@ não manda nada disto. Na sala que pede vão:
 
 Fica guardado na memória até uma hora calma (longe do totem, ou com ninguém na linha da próxima onda) e vai devagar, para não atrasar o aviso.
 Não aparece na página: só quem cuida do site lê, e é apagado em 14 dias. Quando a sala pede, **Atualizar o estado** mostra a linha **Registro**.
-Para não mandar, desmarque **Ajudar a corrigir** no filtro, ou só as imagens, na opção de baixo.
+Para não mandar, desmarque **Ajudar a corrigir** no filtro, ou só as imagens, na opção de baixo. Vale na hora, também para o que ainda
+esperava para ser enviado; marcar de novo não libera as imagens tiradas antes.
 
 ## O quanto acerta
 
@@ -129,9 +130,10 @@ A DLL e o instalador saem em `build\obj`.
 | `src/avisos.cpp` | percebe quando acaba o amuleto, o anel ou o boost de XP |
 | `src/mapa.h`, `src/chao.h`, `src/muro.h`, `src/avisos_modelos.h` | o mapa em volta dos totens, as fases da magic wall e os pedaços da tela que os avisos procuram |
 | `src/recorte.h` | copia para a leitura só os pedaços do quadro que ela usa |
+| `src/pacote.h` | monta cada envio do registro, e só põe as imagens se a opção ainda deixa |
 | `src/nucleo.h` | o contrato entre a casca e o miolo |
 | `src/testar.cpp` | mede a leitura em um vídeo, sem o OBS |
-| `src/testar_recorte.cpp` | testa `recorte.h`, também sem o OBS |
+| `src/testar_recorte.cpp`, `src/testar_pacote.cpp` | testam `recorte.h` e `pacote.h`, também sem o OBS |
 
 ## Licença
 
