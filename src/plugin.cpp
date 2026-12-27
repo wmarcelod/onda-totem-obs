@@ -265,6 +265,7 @@ struct Filtro {
                 for (auto &[x, y, l, a] : mais) onde.push_back({std::max(0, x), std::max(0, y), std::min(lw, x + l), std::min(lh, y + a)});
             }
             std::string e = visao.estado != "lendo" ? visao.estado : !painel.perto(visao.mapa) ? "sem totem por perto"
+                : !painel.confirmado() ? "lugar achado só pelo minimapa, esperando o chão ou as ondas confirmarem"
                 : !painel.proxima(t) ? "lendo, esperando duas ondas aparecerem na tela" : "lendo a onda e " + std::to_string(painel.gente.size()) + " da party";
             if (visao.estado == "lendo" && painel.perto(visao.mapa)) perto_em = agora();
             if (e != dito) blog(LOG_NORMAL, "[onda-totem] %s", (dito = e).c_str()), contas.anota(e);

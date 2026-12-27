@@ -29,6 +29,8 @@ Em caso de dúvida, avisa.
 
 A hora da onda vem de duas ondas vistas na tela. Antes disso não envia nada.
 
+O minimapa de algumas salas de boss parece um pedaço do mapa do totem. Se o lugar veio só dele, o filtro espera o chão da janela confirmar, ou duas ondas na hora já conhecida (três, sem essa hora).
+
 ## Mensagem
 
 JSON de até 3 KB por HTTPS. Envia quando algo muda, até 10 vezes por segundo, e no mínimo uma vez por segundo.
@@ -77,5 +79,5 @@ leitura já usa. Só vira JPEG quando alguém toma. Se o OBS atrasar mais de 1% 
 | `selo.h`, `chave_registro.h` | criptografia do registro |
 | `mapa.h`, `chao.h`, `muro.h`, `avisos_modelos.h`, `lista_modelo.h` | tabelas geradas |
 | `testar.cpp` | roda a leitura em um vídeo, sem o OBS |
-| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp` | testes |
+| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp`, `testar_lugar.cpp` | testes |
 | `instalar/` | instalador |

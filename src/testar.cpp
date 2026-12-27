@@ -31,6 +31,7 @@ int main(int argc, char **argv) {
         printf("{\"t\":%.3f", t);
         if (auto f = diario.pronto()) printf(",\"diario\":{\"t\":%.3f%s}", f->t, f->dados.c_str());
         if (r.eu) printf(",\"eu\":[%d,%d,%d]", (*r.eu)[0], (*r.eu)[1], (*r.eu)[2]);
+        if (r.eu && !painel.confirmado()) printf(",\"duvida\":1");             // o lugar veio so do minimapa, e nada o confirmou ainda
         if (!r.gente.empty()) {
             printf(",\"g\":["); bool k = false;
             for (auto &p : r.gente) { printf("%s[\"%s\",%d,%d,%d,%d]", k ? "," : "", p.nome.c_str(), p.casa[0], p.casa[1], (int)p.andando, p.vida); k = true; }

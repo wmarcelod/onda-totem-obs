@@ -14,7 +14,8 @@ public:
     void somar(const Leitura &r, const Mapa &mapa);                                 // uma leitura nova: a gente, as magic walls e a onda, se apareceu
     // a vida e a mana do painel da party; as minhas barras so valem se foram lidas nos ultimos 3 s
     void somar(const Lista &l, double t) { lista = l.gente; minha = t - l.t_eu < 3 ? l.eu : Vida{}; }
-    std::optional<Proxima> proxima(double agora) const;                             // nada enquanto duas ondas vistas nao concordam
+    std::optional<Proxima> proxima(double agora) const;                             // nada enquanto duas ondas vistas nao concordam, nem com o lugar em duvida
+    bool confirmado() const { return certo || por_ondas; }                          // o lugar e mesmo este: o chao ou as ondas vistas nele dizem
     // Tres perguntas sobre a magic wall da casa c na hora t. deve: o mais provavel e que esteja de pe (a letra `m` do desenho). vale: conta
     // para dizer quem a onda pega. certo: esta de pe com certeza (a letra `M`, e os lados em que so ela protege).
     bool muro_deve(const Casa &c, double t) const;                                  // o mais provavel: ela dura de 16 a 24 s
@@ -33,6 +34,11 @@ public:
     double t_leitura = -1e9; std::optional<Casa> eu; // a hora da ultima leitura que disse onde estou, e a minha casa nela
 private:
     struct Vista { double t; int lado, casas; }; std::deque<Vista> vistas;          // as ultimas ondas vistas na tela: a hora, o lado e quantas casas acenderam
+    // O lugar em duvida (Leitura::certo). soltas: as ondas vistas nele, que ainda nao contam para a hora; por_ondas: elas confirmaram o lugar;
+    // achado: o Leitura::achado a que as duas se referem
+    std::deque<Vista> soltas; bool certo = false, por_ondas = false; int achado = 0;
+    static std::pair<int, const Vista *> de_acordo(const std::deque<Vista> &v);     // quantas ondas de v concordam entre si, e uma delas
+    void conferir_soltas();                                                         // ve se as ondas soltas ja confirmam o lugar
 };
 
 size_t distancia(const std::string &a, const std::string &b);                       // letras trocadas entre dois nomes

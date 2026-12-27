@@ -42,6 +42,9 @@ static const double MAL_S = 2;
 // Notas do chao (correlacao, ate 1). CHAO_BOM: a partir dela o chao diz o lugar. CHAO_MIN: abaixo dela a leitura do quadro nao
 // vale, e com CHAO_S segundos assim o chao esta perdido. CHAO_FOLGA: quanto o melhor lugar do mapa todo tem de ganhar do segundo.
 static const double CHAO_BOM = .42, CHAO_MIN = .28, CHAO_FOLGA = .12, CHAO_S = .6;      // o quanto a janela do jogo se parece com o chao do lugar
+// IGUAL: com menos que isto de diferenca, o minimapa sozinho confirma o lugar. CERTO_S: por quantos segundos o lugar confirmado vale sem nova prova
+// (na hunt de 27/12, a party ficou no maximo 2 s sem o chao)
+static const double IGUAL = .05, CERTO_S = 10;
 static const double PARECE = .4;                     // o quanto o minimapa pode diferir do mapa (1 - correlacao) para ser aceito numa procura
 // o tamanho do minimapa na imagem, em px, e o ponto dele em que fica quem joga
 static const int MAPA_LARG = 106, MAPA_ALT = 109, CENTRO_X = 53, CENTRO_Y = 54;      // a casa da pessoa comeca aqui no zoom 1, e um pouco antes nos maiores
@@ -622,6 +625,8 @@ bool Visao::procurar_mapa(const Quadro &q, double t) {
         Casa p{meio[0] + ax, meio[1] + ay, meio[2]}; if (double v = comparar(q, mx, my, z_, mapa.tem_totem(p[2]) ? LUZ : SUAVE, p, 1); v < luz) luz = v, onde = p;
     }
     canto_mapa = std::array<int, 2>{mx, my}; zoom = z_; lugar = onde; t_lugar = t_mal = t; erros = 0;
+    // o minimapa so compara o que a pessoa ja explorou: uma sala de boss pequena se parece com algum pedaco daqui (27/12: .236 no andar 15)
+    t_certo = melhor < IGUAL ? t : -1e9; achado++;
     relato += "minimapa " + std::to_string(mx) + " " + std::to_string(my) + " zoom " + std::to_string(z_) + " em " + std::to_string(onde[0]) + " " + std::to_string(onde[1]) + " " + std::to_string(onde[2]) + " diferenca " + std::to_string(melhor) + " pelo brilho " + std::to_string(luz) + "\n";
     return true;
 }
@@ -646,6 +651,7 @@ bool Visao::outro_andar(const Quadro &q, double t, const Casa &daqui) {
     if (!mudou) return false;
     relato += "andar " + std::to_string(onde[2]) + " em " + std::to_string(onde[0]) + " " + std::to_string(onde[1]) + " diferenca " + std::to_string(melhor) + ", no " + std::to_string(daqui[2]) + " era " + std::to_string(aqui) + "\n";
     de = onde; lugar = onde; t_lugar = t_moveu = t_mal = t; erros = 0; vistos.clear();
+    t_certo = melhor < IGUAL ? t : -1e9; achado++;           // quem sai da hunt por teleporte tambem passa por aqui
     return true;
 }
 
@@ -669,7 +675,7 @@ bool Visao::achar_lugar(const Quadro &q, double t) {
         if (++erros > 8 || b <= PERDE) { canto_mapa.reset(); lugar.reset(); }
         return false;
     }
-    erros = 0;
+    erros = 0; if (b < IGUAL) t_certo = t;
     if (o != *lugar) { de = *lugar; t_moveu = t; }
     lugar = o; t_lugar = t;
     return true;
@@ -740,7 +746,7 @@ bool Visao::pelo_chao(const Quadro &q, double t) {
         if (n[2] != (*lugar)[2]) { vistos.clear(); de = n; relato += "andar " + std::to_string(n[2]) + " em " + std::to_string(n[0]) + " " + std::to_string(n[1]) + "\n"; } else de = *lugar;
         t_moveu = t; lugar = n;
     }
-    nota_chao = a.nota; t_chao = t_lugar = t_mal = t; erros = 0;
+    nota_chao = a.nota; t_chao = t_lugar = t_mal = t; erros = 0; t_certo = t;
     return true;
 }
 
@@ -1032,7 +1038,7 @@ Leitura Visao::ler(const Quadro &q, double t) {
         if (t - t_bichos > .5) { t_bichos = t; bichos = 0; for (auto &b : barras(q)) bichos += !b.escudo; }
         r.bichos = bichos; estado = "procurando o lugar no mapa"; return r;
     }
-    r.eu = *lugar;
+    r.eu = *lugar; r.certo = t - t_certo < CERTO_S; r.achado = achado;
     if (!velho) { ler_gente(q, t, r); parte(1); if (!janela) return Leitura{}; }       // ler_gente pode dar a janela do jogo por perdida
     ver_onda(q, t, r); parte(2);
     if (!velho) ver_muros(q, t), parte(3);

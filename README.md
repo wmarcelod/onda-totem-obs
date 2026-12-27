@@ -40,6 +40,7 @@ Em Atualizar o estado, nas opções do filtro:
 |---|---|
 | procurando a janela do jogo | não achou o jogo na imagem |
 | lendo, esperando duas ondas aparecerem na tela | falta calibrar a hora da onda |
+| lugar achado só pelo minimapa, esperando o chão ou as ondas confirmarem | pode ser uma sala parecida; não envia nada |
 | sem totem por perto | não envia nada |
 | lendo a onda / enviando | funcionando |
 | falta o nome da sala ou o código | os dois campos estão vazios |

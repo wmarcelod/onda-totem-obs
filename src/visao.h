@@ -31,6 +31,8 @@ struct Leitura {
     double t = 0;                    // a hora do quadro
     bool janela = false, minimapa = false;      // janela: a janela do jogo esta achada; minimapa: o lugar foi lido neste quadro, pelo chao ou pelo minimapa
     std::optional<Casa> eu;          // a casa de quem joga; vazio sem lugar lido no ultimo segundo
+    bool certo = false;              // o lugar esta confirmado: ha pouco o chao da janela o mostrou, ou o minimapa era igual ao mapa. Se nao, pode ser outro parecido
+    int achado = 0;                  // quantas vezes o minimapa ja achou o lugar do zero ou em outro andar: se mudou, o lugar pode ser outro
     std::vector<Pessoa> gente;       // eu primeiro
     int bichos = 0;                  // barras de vida de quem nao e da party, fora os totens
     std::vector<Muro> muros;         // magic walls de pe: vistas duas vezes ou uma vez bem nitida, e nao ha mais de 24 s
@@ -145,6 +147,7 @@ public:
     // do minimapa. As horas: t_mapa da ultima procura do minimapa, t_lugar da ultima leitura do lugar, t_moveu da ultima troca de
     // casa, t_andar da ultima conferencia do andar, t_mal da ultima vez em que o lugar pareceu certo
     bool suave = false; double zoom = 1, t_mapa = -1e9, t_lugar = -1e9, t_moveu = -1e9, t_andar = -1e9, t_mal = -1e9; std::optional<Casa> lugar; int erros = 0; Casa de{};
+    double t_certo = -1e9; int achado = 0;           // a ultima hora em que o lugar foi confirmado (Leitura::certo); achado: como na Leitura
     int bichos = 0; double t_bichos = -1e9;          // sem lugar: as barras de quem nao e da party, contadas a cada 0,5 s
     double fx = 0, fy = 0; bool ancora = false;      // quanto a tela ainda deve ao passo, em casas; ancora: medido pelo nome do totem
     // pelo chao. no_chao: o lugar esta vindo do chao; cam: o meio da tela no mapa, em casas com fracao; pe: a casa em que a pessoa

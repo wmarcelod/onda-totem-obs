@@ -31,18 +31,37 @@ void Painel::somar(const Leitura &r, const Mapa &mapa) {
         return !m.eu && m.visto < r.t && parecidos(m.nome, p.nome); }), gente.end());
     gente.erase(std::remove_if(gente.begin(), gente.end(), [&](const Membro &m) { return r.t - m.visto > LEMBRA; }), gente.end());
     muros.clear(); for (auto &m : r.muros) muros[m.casa] = m;
-    if (r.onda) { vistas.push_back({r.onda->t, r.onda->lado, r.onda->casas}); if (vistas.size() > 7) vistas.pop_front(); }      // ficam as 7 ultimas ondas vistas
+    if (r.achado != achado) achado = r.achado, por_ondas = false, soltas.clear();
+    certo = r.certo;
+    if (r.onda) { soltas.push_back({r.onda->t, r.onda->lado, r.onda->casas}); if (soltas.size() > 7) soltas.pop_front(); }
+    if (r.onda && !confirmado()) conferir_soltas();
+    if (confirmado()) for (; !soltas.empty(); soltas.pop_front()) { vistas.push_back(soltas.front()); if (vistas.size() > 7) vistas.pop_front(); }      // ficam as 7 ultimas ondas vistas
+}
+
+// Quantas ondas de v concordam entre si, no maior grupo, e uma delas. Cada onda vista diz quando a do norte sai; concordam as que dao a mesma
+// hora do norte, a menos de .35 s, descontadas as voltas de 24 s. No empate, a mais recente.
+std::pair<int, const Painel::Vista *> Painel::de_acordo(const std::deque<Vista> &v) {
+    int melhor = 0; const Vista *base = nullptr;
+    for (auto &a : v) {
+        int n = 0; for (auto &b : v) n += std::abs(em_volta((a.t - a.lado * PERIODO) - (b.t - b.lado * PERIODO))) < .35;
+        if (n >= melhor) melhor = n, base = &a;
+    }
+    return {melhor, base};
+}
+
+// O lugar veio so do minimapa e o chao nao o confirmou: pode ser uma sala parecida, e as luzes de um boss as vezes passam por onda. Confirmam o
+// lugar duas ondas na hora ja conhecida ou, sem essa hora, tres que concordem entre si. As que nao concordam sao esquecidas.
+void Painel::conferir_soltas() {
+    auto [sei, hora] = de_acordo(vistas); if (sei < 2) hora = nullptr;
+    const auto [n, solta] = de_acordo(soltas); const Vista base = hora ? *hora : *solta;
+    std::deque<Vista> boas; for (auto &b : soltas) if (std::abs(em_volta((base.t - base.lado * PERIODO) - (b.t - b.lado * PERIODO))) < .35) boas.push_back(b);
+    if (boas.size() >= (hora ? 2u : 3u)) por_ondas = true, soltas = std::move(boas);
 }
 
 // A hora e o lado da proxima onda depois de `agora`, e quanto essa hora pode errar, em ms. Nada sem duas ondas vistas que concordem.
 std::optional<Proxima> Painel::proxima(double agora) const {
-    // cada onda vista diz quando a do norte sai; vale a hora em que mais ondas recentes concordam
-    // (concordam: as horas do norte diferem menos de .35 s, descontadas as voltas de 24 s)
-    int melhor = 0; const Vista *base = nullptr;
-    for (auto &a : vistas) {
-        int n = 0; for (auto &b : vistas) n += std::abs(em_volta((a.t - a.lado * PERIODO) - (b.t - b.lado * PERIODO))) < .35;
-        if (n >= melhor) melhor = n, base = &a;
-    }
+    if (!confirmado()) return std::nullopt;                               // sala parecida com esta: a hora continua certa, o lugar nao
+    const auto [melhor, base] = de_acordo(vistas);                        // vale a hora em que mais ondas recentes concordam
     if (melhor < 2) return std::nullopt;                                  // uma sozinha pode ser um clarao da luta
     std::vector<double> d; double norte = base->t - base->lado * PERIODO, ultima = 0;
     for (auto &b : vistas) if (double v = em_volta((b.t - b.lado * PERIODO) - norte); std::abs(v) < .35) d.push_back(v), ultima = b.t;
