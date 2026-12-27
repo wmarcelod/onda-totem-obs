@@ -24,12 +24,13 @@ A leitura (`visao.cpp`) tira de cada quadro:
 
 ## Posição
 
-Duas fontes, nesta ordem:
+Três provas, tiradas de partes diferentes da tela:
 
-1. Chão da janela do jogo, contra o desenho de `chao.h` (só o andar 14, 2 x 2 pontos por casa). Cada ponto é dividido pelo brilho médio em volta, para
+1. Chão da janela do jogo, contra o desenho de `chao.h` (andares 14 e 15, 2 x 2 pontos por casa). Cada ponto é dividido pelo brilho médio em volta, para
    tirar a luz do personagem. A nota é a correlação, até 1.
 2. Minimapa, contra `mapa.h` (andares 13, 14 e 15), nos zooms 1, 2 e 4. A diferença é 1 menos a correlação. Ponto preto é área não explorada e fica fora
    da conta.
+3. Nome das criaturas, contra os 5 que só existem nesses andares.
 
 | Limite | Valor |
 |---|---|
@@ -37,16 +38,28 @@ Duas fontes, nesta ordem:
 | nota do chão para continuar no lugar | 0,28; abaixo disso por 0,6 s, procura de novo |
 | diferença do minimapa para aceitar um lugar | 0,40 |
 | diferença do minimapa para continuar no lugar | 0,52; acima disso por 2 s, procura de novo |
+| pontos explorados do minimapa onde o mapa é vazio | menos de 20%, ao aceitar e a cada 0,4 s |
 | troca de andar pelo minimapa, conferida a cada 0,4 s | diferença abaixo de 0,50 e 0,10 menor que a do andar atual |
+| nota do nome da criatura | acima de 0,6; vale por 3 s |
 
-Ignorar o preto tem um custo: sala pequena é comparada com poucos pontos e pode bater com um trecho do mapa. Aconteceu em sala de boss, com 15% dos
-pontos e diferença de 0,24. Por isso o lugar que veio só do minimapa não gera hora de onda até ser confirmado por um destes:
+A busca do chão no mapa inteiro roda a cada 0,3 s sem lugar: nota em metade das casas com uma linha a cada quatro, e depois nas 40 melhores e nas quatro
+vizinhas de cada uma.
 
-- o chão da janela, por 10 s a cada leitura;
+O chão confirma o lugar sozinho. Fora da hunt, em 1.184 quadros de 6 vídeos, a nota mais alta foi 0,37. Ele também nega: o lugar que veio só do minimapa é
+descartado depois de duas notas seguidas abaixo de 0,28 (cerca de 0,6 s), ou quatro abaixo de 0,42.
+
+Ignorar o preto do minimapa tem um custo: sala pequena é comparada com poucos pontos e pode bater com um trecho do mapa. Aconteceu em sala de boss, com 15%
+dos pontos e diferença de 0,24. Os pontos onde o mapa é vazio separam os dois casos: até 1,3% na hunt e de 28 a 62% na sala.
+
+O lugar que veio só do minimapa não gera hora de onda até ser confirmado por um destes:
+
+- o chão da janela;
+- uma criatura da lista na tela;
 - diferença do minimapa menor que 0,05;
 - duas ondas vistas na hora já conhecida, com até 0,35 s de erro, ou três que concordem entre si, sem hora conhecida.
 
-Cada lugar novo achado pelo minimapa, inclusive em troca de andar, começa sem confirmação.
+A confirmação vale por 10 s sem nova prova, e só no mesmo lugar: cada lugar novo achado pelo minimapa, inclusive em troca de andar, começa sem ela. Com
+uma criatura da lista na tela, o chão coberto por efeito não derruba o lugar.
 
 ## Cálculo do dano
 
@@ -108,5 +121,5 @@ leitura já usa. Só vira JPEG quando alguém toma. Se o OBS atrasar mais de 1% 
 | `selo.h`, `chave_registro.h` | criptografia do registro |
 | `mapa.h`, `chao.h`, `muro.h`, `avisos_modelos.h`, `lista_modelo.h` | tabelas geradas |
 | `testar.cpp` | roda a leitura em um vídeo, sem o OBS |
-| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp`, `testar_lugar.cpp` | testes |
+| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp`, `testar_lugar.cpp`, `testar_provas.cpp` | testes |
 | `instalar/` | instalador |

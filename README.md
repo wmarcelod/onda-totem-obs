@@ -29,7 +29,7 @@ A sala não tem senha: quem souber o nome vê e transmite. A página sem nome s�
 
 - O filtro vai na fonte do jogo, não na cena.
 - O jogo precisa aparecer inteiro, sem janela na frente, com nomes e barras de vida ligados.
-- O minimapa só é necessário no andar 15, sem afastar o zoom.
+- O minimapa não é obrigatório. Ele ajuda quando um efeito cobre o chão, nos zooms 1, 2 e 4.
 - O Party List aberto é opcional. Ele dá a vida e a mana da pt.
 
 ## Status
@@ -40,7 +40,7 @@ Em Atualizar o estado, nas opções do filtro:
 |---|---|
 | procurando a janela do jogo | não achou o jogo na imagem |
 | lendo, esperando duas ondas aparecerem na tela | falta calibrar a hora da onda |
-| lugar achado só pelo minimapa, esperando o chão ou as ondas confirmarem | pode ser uma sala parecida; não envia nada |
+| lugar achado só pelo minimapa, esperando o chão, um bicho da hunt ou as ondas confirmarem | pode ser uma sala parecida; não envia nada |
 | sem totem por perto | não envia nada |
 | lendo a onda / enviando | funcionando |
 | falta o nome da sala ou o código | os dois campos estão vazios |

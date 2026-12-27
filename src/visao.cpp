@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <tuple>
 #include <xmmintrin.h>
 #include <windows.h>
 
@@ -45,6 +46,9 @@ static const double CHAO_BOM = .42, CHAO_MIN = .28, CHAO_FOLGA = .12, CHAO_S = .
 // IGUAL: com menos que isto de diferenca, o minimapa sozinho confirma o lugar. CERTO_S: por quantos segundos o lugar confirmado vale sem nova prova
 // (na hunt de 27/12, a party ficou no maximo 2 s sem o chao)
 static const double IGUAL = .05, CERTO_S = 10;
+// FORA: com mais desta parte do minimapa caindo onde o mapa nao tem nada, o lugar e outro. NOME_BOM: a nota do nome para dizer que o bicho e daqui;
+// BICHO_S: por quantos segundos ter visto o bicho confirma o lugar que o minimapa da.
+static const double FORA = .2, NOME_BOM = .6, BICHO_S = 3;
 static const double PARECE = .4;                     // o quanto o minimapa pode diferir do mapa (1 - correlacao) para ser aceito numa procura
 // o tamanho do minimapa na imagem, em px, e o ponto dele em que fica quem joga
 static const int MAPA_LARG = 106, MAPA_ALT = 109, CENTRO_X = 53, CENTRO_Y = 54;      // a casa da pessoa comeca aqui no zoom 1, e um pouco antes nos maiores
@@ -126,30 +130,40 @@ static void sem_luz(std::vector<float> *a, const std::vector<float> &m, int w, i
     for (size_t i = 0; i < s.size(); i++) { const float g = m[i] ? 3 * n[i] / std::max(s[i], 1e-3f) : 0; for (int k = 0; k < 3; k++) a[k][i] *= g; }
 }
 
+static int valor(char c) { return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : 63; }
+std::array<uint8_t, 3> Chao::cor(int x, int y, int i, int j, int andar) {
+    for (auto &c : CHAOS) if (c.z == andar && x >= c.x && y >= c.y && x < c.x + c.w && y < c.y + c.h) {
+        const char *p = c.linhas[(y - c.y) * 2 + j] + ((x - c.x) * 2 + i) * 3; return {(uint8_t)(valor(p[0]) * 2), (uint8_t)(valor(p[1]) * 2), (uint8_t)(valor(p[2]) * 2)};
+    }
+    return {};
+}
+
 // Abre o desenho do chao: 2 x 2 pontos por casa, 3 letras por ponto (um numero de 0 a 63 para cada canal de cor; 0 no primeiro:
 // chao desconhecido). Dobra para 4 x 4 pontos por casa, tira a luz e monta `casas`, a lista de onde procurar() tenta.
-Chao::Chao() : z(CHAO_Z), rl(CHAO_W * 4), ra(CHAO_H * 4) {
-    auto valor = [](char c) { return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : 63; };
-    const int W = CHAO_W * 2, H = CHAO_H * 2;
-    auto em = [&](int x, int y, int k) { return valor(CHAO[std::clamp(y, 0, H - 1)][std::clamp(x, 0, W - 1) * 3 + k]); };
-    sabe.assign((size_t)rl * ra, 0); for (auto &r : ref) r.assign(sabe.size(), 0);
+Chao::Chao() : z(CHAOS[0].z) {
     for (auto &t : tela) t.assign((size_t)L * A, 0);
     vale.assign((size_t)L * A, 1);
-    for (int y = 0; y < ra; y++) for (int x = 0; x < rl; x++) {
-        if (!em(x / 2, y / 2, 0)) continue;
-        // entre dois pontos do desenho, a mistura dos vizinhos (3/4 e 1/4)
-        const int vx = x / 2 + (x % 2 ? 1 : -1), vy = y / 2 + (y % 2 ? 1 : -1); size_t i = (size_t)y * rl + x; sabe[i] = 1;
-        for (int k = 0; k < 3; k++) {
-            float a = (float)em(x / 2, y / 2, k), b = (float)em(vx, y / 2, k), c = (float)em(x / 2, vy, k), d = (float)em(vx, vy, k);
-            if (!b) b = a; if (!c) c = a; if (!d) d = a;
-            ref[k][i] = (9 * a + 3 * b + 3 * c + d) / 16;
+    for (auto &c : CHAOS) {
+        const int W = c.w * 2, H = c.h * 2, rl = W * 2, ra = H * 2;
+        auto &d = andares.emplace_back(Andar{c.z, c.x, c.y, rl, ra, {}, {}, {}}); auto &ref = d.ref; auto &sabe = d.sabe;
+        auto em = [&](int x, int y, int k) { return valor(c.linhas[std::clamp(y, 0, H - 1)][std::clamp(x, 0, W - 1) * 3 + k]); };
+        sabe.assign((size_t)rl * ra, 0); for (auto &r : ref) r.assign(sabe.size(), 0);
+        for (int y = 0; y < ra; y++) for (int x = 0; x < rl; x++) {
+            if (!em(x / 2, y / 2, 0)) continue;
+            // entre dois pontos do desenho, a mistura dos vizinhos (3/4 e 1/4)
+            const int vx = x / 2 + (x % 2 ? 1 : -1), vy = y / 2 + (y % 2 ? 1 : -1); size_t i = (size_t)y * rl + x; sabe[i] = 1;
+            for (int k = 0; k < 3; k++) {
+                float a = (float)em(x / 2, y / 2, k), b = (float)em(vx, y / 2, k), c = (float)em(x / 2, vy, k), d = (float)em(vx, vy, k);
+                if (!b) b = a; if (!c) c = a; if (!d) d = a;
+                ref[k][i] = (9 * a + 3 * b + 3 * c + d) / 16;
+            }
         }
-    }
-    sem_luz(ref, sabe, rl, ra);
-    // a casa entra na lista se o chao dela e conhecido e o de mais de 90 das 165 casas da tela em volta dela tambem
-    for (int y = 5; y + 6 <= CHAO_H; y++) for (int x = 7; x + 8 <= CHAO_W; x++) {
-        int n = 0; for (int j = 0; j < 11; j++) for (int i = 0; i < 15; i++) n += sabe[(size_t)((y - 5 + j) * 4) * rl + (x - 7 + i) * 4] > 0;
-        if (n > 90 && sabe[(size_t)(y * 4) * rl + x * 4] > 0) casas.push_back({x, y});
+        sem_luz(ref, sabe, rl, ra);
+        // a casa entra na lista se o chao dela e conhecido e o de mais de 90 das 165 casas da tela em volta dela tambem
+        for (int y = 5; y + 6 <= c.h; y++) for (int x = 7; x + 8 <= c.w; x++) {
+            int n = 0; for (int j = 0; j < 11; j++) for (int i = 0; i < 15; i++) n += sabe[(size_t)((y - 5 + j) * 4) * rl + (x - 7 + i) * 4] > 0;
+            if (n > 90 && sabe[(size_t)(y * 4) * rl + x * 4] > 0) d.casas.push_back({x, y});
+        }
     }
 }
 
@@ -185,15 +199,16 @@ void Chao::olhar(const Quadro &q, double jx, double jy, double jw, double jh) {
 // A correlacao (-1 a 1) entre a tela e o chao conhecido, com o canto da tela no ponto (cx, cy) do desenho. So contam os pontos
 // que valem dos dois lados. salto: olha uma linha a cada `salto`. Devolve -1 se sobra menos de um quarto da tela para comparar,
 // ou se a tela ou o chao dali e quase de uma cor so.
-float Chao::nota(int cx, int cy, int salto) const {
+float Chao::nota(const Andar &d, int cx, int cy, int salto) const {
+    const int rl = d.rl, ra = d.ra;
     if (cx <= -L || cy <= -A || cx >= rl || cy >= ra) return -1;
     float n = 0, sa[3] = {}, sb[3] = {}, aa = 0, bb = 0, ab = 0;
     for (int j = std::max(0, -cy); j < std::min(A, ra - cy); j += salto) {
         const int i0 = (std::max(0, -cx) + 3) / 4 * 4, i1 = std::min(L, rl - cx) / 4 * 4;
-        const float *m = &sabe[(size_t)(cy + j) * rl] + cx, *u = &vale[(size_t)j * L]; __m128 N = _mm_setzero_ps(), X = N, Y = N, Z = N;
+        const float *m = &d.sabe[(size_t)(cy + j) * rl] + cx, *u = &vale[(size_t)j * L]; __m128 N = _mm_setzero_ps(), X = N, Y = N, Z = N;
         for (int i = i0; i < i1; i += 4) N = _mm_add_ps(N, _mm_mul_ps(_mm_loadu_ps(m + i), _mm_loadu_ps(u + i)));
         for (int k = 0; k < 3; k++) {
-            const float *b = &ref[k][(size_t)(cy + j) * rl] + cx, *a = &tela[k][(size_t)j * L]; __m128 SA = _mm_setzero_ps(), SB = SA;
+            const float *b = &d.ref[k][(size_t)(cy + j) * rl] + cx, *a = &tela[k][(size_t)j * L]; __m128 SA = _mm_setzero_ps(), SB = SA;
             for (int i = i0; i < i1; i += 4) {
                 __m128 v = _mm_mul_ps(_mm_loadu_ps(a + i), _mm_loadu_ps(m + i)), r = _mm_mul_ps(_mm_loadu_ps(b + i), _mm_loadu_ps(u + i));
                 SA = _mm_add_ps(SA, v); SB = _mm_add_ps(SB, r); X = _mm_add_ps(X, _mm_mul_ps(v, v)); Y = _mm_add_ps(Y, _mm_mul_ps(r, r)); Z = _mm_add_ps(Z, _mm_mul_ps(v, r));
@@ -212,10 +227,11 @@ float Chao::nota(int cx, int cy, int salto) const {
 // freio: desconto na nota por casa de distancia, ao quadrado; so serve para escolher, a nota devolvida vai sem ele. Devolve um
 // Lugar com nota -1 se nenhum ponto deu resposta.
 Chao::Lugar Chao::perto(double x, double y, int alcance, float freio) const {
-    const int cx = (int)std::lround((x - CHAO_X - 7) * 4), cy = (int)std::lround((y - CHAO_Y - 5) * 4), n = 2 * alcance + 1;
+    auto d = std::find_if(andares.begin(), andares.end(), [&](auto &a) { return a.z == z; }); if (d == andares.end()) return {};
+    const int cx = (int)std::lround((x - d->x0 - 7) * 4), cy = (int)std::lround((y - d->y0 - 5) * 4), n = 2 * alcance + 1;
     std::vector<float> v((size_t)n * n, -1); int m = 0;
     for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) { 
-        const int k = j * n + i, di = i - alcance, dj = j - alcance; v[k] = nota(cx + di, cy + dj, 2);
+        const int k = j * n + i, di = i - alcance, dj = j - alcance; v[k] = nota(*d, cx + di, cy + dj, 2);
         if (v[k] >= 0) v[k] = std::max(0.f, v[k] - freio * (di * di + dj * dj) / 16);
         if (v[k] > v[m]) m = k;
     }
@@ -224,15 +240,21 @@ Chao::Lugar Chao::perto(double x, double y, int alcance, float freio) const {
     auto pico = [](float a, float b, float c) { float d = a - 2 * b + c; return a < 0 || c < 0 || d > -1e-5f ? 0. : std::clamp(.5 * (a - c) / d, -.5, .5); };
     double fx = i > 0 && i + 1 < n ? pico(v[m - 1], v[m], v[m + 1]) : 0, fy = j > 0 && j + 1 < n ? pico(v[m - n], v[m], v[m + n]) : 0;
     const int di = i - alcance, dj = j - alcance;
-    return {v[m] + freio * (di * di + dj * dj) / 16, (cx + i - alcance + fx) / 4 + 7 + CHAO_X, (cy + j - alcance + fy) / 4 + 5 + CHAO_Y};
+    return {v[m] + freio * (di * di + dj * dj) / 16, (cx + i - alcance + fx) / 4 + 7 + d->x0, (cy + j - alcance + fy) / 4 + 5 + d->y0, z};
 }
 
-// O melhor encaixe no mapa todo: a tela com o meio em cada casa de `casas`. segunda: a melhor nota a mais de uma casa da
+// O melhor encaixe nos dois andares: a tela com o meio em cada casa de `casas`. segunda: a melhor nota a mais de uma casa da
 // vencedora. Quem chama so aceita se a vencedora ganha dela por CHAO_FOLGA: assim um lugar parecido com outro nao engana.
 Chao::Lugar Chao::procurar(double &segunda) const {
-    std::vector<float> v; v.reserve(casas.size()); Lugar r; segunda = -1; int mx = 0, my = 0;
-    for (auto &c : casas) { v.push_back(nota((c[0] - 7) * 4, (c[1] - 5) * 4, 2)); if (v.back() > r.nota) r = {v.back(), (double)c[0] + CHAO_X, (double)c[1] + CHAO_Y}, mx = c[0], my = c[1]; }
-    for (size_t i = 0; i < v.size(); i++) if (std::max(std::abs(casas[i][0] - mx), std::abs(casas[i][1] - my)) > 1) segunda = std::max<double>(segunda, v[i]);
+    // por alto, uma casa sim e outra nao e uma linha a cada quatro; depois as 40 melhores e as quatro vizinhas de cada uma, com mais linhas
+    std::vector<std::tuple<float, const Andar *, int, int>> alto; std::vector<Lugar> v; Lugar r; segunda = -1;
+    for (auto &d : andares) for (auto &c : d.casas) if ((c[0] + c[1]) % 2 == 0) alto.push_back({nota(d, (c[0] - 7) * 4, (c[1] - 5) * 4, 4), &d, c[0], c[1]});
+    const size_t n = std::min<size_t>(40, alto.size()); std::partial_sort(alto.begin(), alto.begin() + n, alto.end(), [](auto &a, auto &b) { return std::get<0>(a) > std::get<0>(b); });
+    for (size_t i = 0; i < n; i++) for (auto [dx, dy] : {std::pair{0, 0}, {0, -1}, {1, 0}, {0, 1}, {-1, 0}}) {
+        const auto &[por_alto, d, x, y] = alto[i];
+        v.push_back({nota(*d, (x + dx - 7) * 4, (y + dy - 5) * 4, 2), (double)x + dx + d->x0, (double)y + dy + d->y0, d->z}); if (v.back().nota > r.nota) r = v.back();
+    }
+    for (auto &l : v) if (l.z != r.z || std::max(std::abs(l.x - r.x), std::abs(l.y - r.y)) > 1) segunda = std::max(segunda, l.nota);
     return r;
 }
 
@@ -379,6 +401,18 @@ double Visao::nota_nome(const Quadro &q, const Barra &b, const std::string &nome
             if (o == 1) si += v, ni++; else sf += v, nf++;
         }
         if (ni >= 20) melhor = std::max(melhor, si / ni - sf / std::max(1, nf));
+    }
+    return melhor;
+}
+
+// Os bichos que so existem nos andares dos totens. Os outros quatro da hunt aparecem tambem na area vizinha, a oeste, e nao provam nada.
+static const char *const SO_DAQUI[] = {"Meandering Mushroom", "Oozing Carcass", "Rotten Man-Maggot", "Sopping Carcass", "Radicular Totem"};
+double Visao::bicho_daqui(const Quadro &q, const std::vector<Barra> &bs, int quantas) const {
+    double melhor = 0;
+    for (auto &b : bs) if (!b.escudo) {
+        if (quantas-- <= 0) break;
+        for (auto n : SO_DAQUI) melhor = std::max(melhor, nota_nome(q, b, n));
+        if (melhor > .6) break;
     }
     return melhor;
 }
@@ -546,6 +580,17 @@ double Visao::comparar(const Quadro &q, int mx, int my, double z, Como como, con
     return mm < 130. * canais * n || pp < 33. * canais * n ? 1 : 1 - pm / std::sqrt(pp * mm);
 }
 
+// Uma sala pequena de outro lugar tem poucos pontos explorados, e a figura dela se parece com algum pedaco do mapa; mas parte dela
+// cai na rocha, onde o mapa e preto (boss de 27/12: de 40 a 61% dos pontos; na hunt, ate 4%).
+double Visao::fora(const Quadro &q, int mx, int my, double z, const Casa &c) const {
+    int n = 0, f = 0; const int ex = (int)std::floor(CENTRO_X + .5 - z / 2), ey = (int)std::floor(CENTRO_Y + 1 - z / 2);
+    for (int j = 1; j < MAPA_ALT; j += 2) for (int i = 1; i < MAPA_LARG; i += 2) {
+        if ((std::abs(i - CENTRO_X) < 5 && std::abs(j - CENTRO_Y) < 5) || brilho(q.em(mx + i, my + j)) < 26) continue;
+        n++; f += !mapa.cor(c[0] + (int)std::floor((i - ex) / z), c[1] + (int)std::floor((j - ey) / z), c[2]);
+    }
+    return n ? (double)f / n : 0;
+}
+
 // os cantos onde ha uma moldura do tamanho do minimapa, os melhores antes
 // No maximo 4. Uma moldura serve se a linha dela aparece em metade ou mais da esquerda e da direita, e em 30% ou mais do alto
 // e de baixo.
@@ -596,12 +641,14 @@ bool Visao::procurar_mapa(const Quadro &q, double t) {
     if (t - t_mapa < 3 && t >= t_mapa) return false;
     t_mapa = t;
     double melhor = PARECE; Casa onde{}; double z_ = 1; int mx = 0, my = 0;
+    // So onde o chao pode confirmar depois: fora do desenho dele (a area vizinha, a oeste) nao ha totem.
+    auto confere = [&](int x, int y, int a) { const int z = desenho_de(a), k = z - a; return z && chao.tem(x - k, y - k, z); };
     // Todos os andares do mapa: no que nao tem totem a onda nao pega, e e preciso saber que a pessoa esta la. Ele e uma sala
     // so, com quase tudo preto em volta: com pontos espacados nao sobraria nenhum em cima dela.
     // Afastado (menos de 1 ponto por casa) ele nao diz a casa exata: ai so o chao da janela serve.
     for (auto &c : molduras(q)) for (double z : {1., 2., 4.}) {
         std::vector<std::pair<double, Casa>> bons;                                              // os melhores por alto, no mapa suavizado
-        for (auto &[a, v_] : mapa.andares) for (int y = mapa.y0; y < mapa.y0 + mapa.h; y += 2) for (int x = mapa.x0; x < mapa.x0 + mapa.w; x += 2) if (mapa.cor(x, y, a)) {
+        for (auto &[a, v_] : mapa.andares) for (int y = mapa.y0; y < mapa.y0 + mapa.h; y += 2) for (int x = mapa.x0; x < mapa.x0 + mapa.w; x += 2) if (mapa.cor(x, y, a) && confere(x, y, a)) {
             double v = comparar(q, c[0], c[1], z, SUAVE, {x, y, a}, mapa.tem_totem(a) ? 7 : 2);
             if (v < .85 && (bons.size() < 40 || v < bons.back().first)) {                       // com .85 ou mais de diferenca nem entra na lista
                 bons.insert(std::upper_bound(bons.begin(), bons.end(), v, [](double v, auto &o) { return v < o.first; }), {v, {x, y, a}});
@@ -614,7 +661,7 @@ bool Visao::procurar_mapa(const Quadro &q, double t) {
             Casa p{o.second[0] + ax, o.second[1] + ay, o.second[2]};
             if (double v = comparar(q, c[0], c[1], z, SUAVE, p, mapa.tem_totem(p[2]) ? 3 : 2); v < melhor + .1) for (Como s : {COR, SUAVE}) {
                 v = comparar(q, c[0], c[1], z, s, p, 1);
-                if (v < melhor) melhor = v, onde = p, z_ = z, mx = c[0], my = c[1];
+                if (v < melhor && fora(q, c[0], c[1], z, p) < FORA) melhor = v, onde = p, z_ = z, mx = c[0], my = c[1];
             }
         }
     }
@@ -624,7 +671,7 @@ bool Visao::procurar_mapa(const Quadro &q, double t) {
     for (int ay = -2; ay <= 2; ay++) for (int ax = -2; ax <= 2; ax++) {
         Casa p{meio[0] + ax, meio[1] + ay, meio[2]}; if (double v = comparar(q, mx, my, z_, mapa.tem_totem(p[2]) ? LUZ : SUAVE, p, 1); v < luz) luz = v, onde = p;
     }
-    canto_mapa = std::array<int, 2>{mx, my}; zoom = z_; lugar = onde; t_lugar = t_mal = t; erros = 0;
+    canto_mapa = std::array<int, 2>{mx, my}; zoom = z_; lugar = onde; t_lugar = t_mal = t; erros = negou = 0;
     // o minimapa so compara o que a pessoa ja explorou: uma sala de boss pequena se parece com algum pedaco daqui (27/12: .236 no andar 15)
     t_certo = melhor < IGUAL ? t : -1e9; achado++;
     relato += "minimapa " + std::to_string(mx) + " " + std::to_string(my) + " zoom " + std::to_string(z_) + " em " + std::to_string(onde[0]) + " " + std::to_string(onde[1]) + " " + std::to_string(onde[2]) + " diferenca " + std::to_string(melhor) + " pelo brilho " + std::to_string(luz) + "\n";
@@ -648,7 +695,7 @@ bool Visao::outro_andar(const Quadro &q, double t, const Casa &daqui) {
             Casa p{o[0] + ax, o[1] + ay, z}; if (double v = comparar(q, mx, my, zoom, SUAVE, p, 2); v < melhor) melhor = v, onde = p, mudou = true;
         }
     }
-    if (!mudou) return false;
+    if (!mudou || fora(q, mx, my, zoom, onde) >= FORA) return false;
     relato += "andar " + std::to_string(onde[2]) + " em " + std::to_string(onde[0]) + " " + std::to_string(onde[1]) + " diferenca " + std::to_string(melhor) + ", no " + std::to_string(daqui[2]) + " era " + std::to_string(aqui) + "\n";
     de = onde; lugar = onde; t_lugar = t_moveu = t_mal = t; erros = 0; vistos.clear();
     t_certo = melhor < IGUAL ? t : -1e9; achado++;           // quem sai da hunt por teleporte tambem passa por aqui
@@ -659,7 +706,10 @@ bool Visao::outro_andar(const Quadro &q, double t, const Casa &daqui) {
 // 3 casas em volta da ultima, a casa em que o minimapa menos difere do mapa. Devolve se o lugar foi lido neste quadro.
 bool Visao::achar_lugar(const Quadro &q, double t) {
     if (!canto_mapa || !lugar) return procurar_mapa(q, t);
-    if (t - t_andar >= .4 || t < t_andar) { t_andar = t; if (outro_andar(q, t, *lugar)) return true; }
+    if (t - t_andar >= .4 || t < t_andar) {
+        t_andar = t; if (outro_andar(q, t, *lugar)) return true;
+        if (fora(q, (*canto_mapa)[0], (*canto_mapa)[1], zoom, *lugar) >= FORA) { canto_mapa.reset(); lugar.reset(); relato += "o minimapa saiu do mapa\n"; return false; }      // foi para outra parte do jogo
+    }
     const Como como = mapa.tem_totem((*lugar)[2]) ? LUZ : SUAVE;
     double b = 1; Casa o = *lugar;
     // do raio 0 ao 3; para de abrir quando a diferenca ja e quase nenhuma (menos de .02). Fora da casa atual a diferenca leva .003
@@ -682,11 +732,11 @@ bool Visao::achar_lugar(const Quadro &q, double t) {
 }
 
 // Do andar de cima o jogo mostra o de baixo em volta, uma casa deslocado, e a tela se parece com a de baixo. Onde embaixo so ha
-// rocha e em cima da para andar, a pessoa esta em cima.
+// rocha e em cima da para andar, a pessoa esta em cima. So vale para o 13: o 14 e o 15 tem desenho proprio.
 // x, y: a casa lida pelo chao, na conta do andar do desenho. Devolve a casa em que a pessoa esta de fato, com o andar.
 Casa Visao::andar_de(int x, int y) const {
     auto anda = [&](int x, int y, int z) { return mapa.cor(x, y, z) > 2; };
-    if (!anda(x, y, chao.z) && anda(x + 1, y + 1, chao.z - 1)) return {x + 1, y + 1, chao.z - 1};
+    if (!chao.tem(chao.z - 1) && !anda(x, y, chao.z) && anda(x + 1, y + 1, chao.z - 1)) return {x + 1, y + 1, chao.z - 1};
     return {x, y, chao.z};
 }
 
@@ -707,21 +757,22 @@ bool Visao::pelo_chao(const Quadro &q, double t) {
         if (a.nota < CHAO_MIN) { if (t - t_chao > CHAO_S || t < t_chao) { no_chao = false; relato += "chao perdido\n"; } return false; }
     } else {
         t_busca = t; double outra = -1; bool achou = false;
-        if (lugar && t - t_lugar < .5 && std::abs((*lugar)[2] - chao.z + .5) < 1) {        // o minimapa ja disse onde: aqui so acerta a casa
-            const int k = chao.z - (*lugar)[2]; a = chao.perto((*lugar)[0] - k, (*lugar)[1] - k, 7); achou = a.nota >= CHAO_BOM;
-            // o minimapa de outra hunt as vezes se parece com um pedaco deste; o chao de la, nao
-            // k: do andar de cima a tela aparece uma casa deslocada (andar_de). Mais de 10 vezes seguidas sem o chao confirmar,
-            // o minimapa e o lugar que ele deu sao esquecidos
-            negou = a.nota >= 0 && !achou ? negou + 1 : 0;
-            if (negou > 10) { negou = 0; canto_mapa.reset(); lugar.reset(); t_mapa = t; relato += "o chao nao e o de la\n"; return false; }
+        if (lugar && t - t_lugar < .5 && desenho_de((*lugar)[2])) {        // o minimapa ja disse onde: aqui so acerta a casa
+            chao.z = desenho_de((*lugar)[2]); const int k = chao.z - (*lugar)[2]; a = chao.perto((*lugar)[0] - k, (*lugar)[1] - k, 7); achou = a.nota >= CHAO_BOM;
+            // o minimapa de outra parte do jogo as vezes se parece com um pedaco deste; o chao de la, nao
+            // k: do andar de cima a tela aparece uma casa deslocada (andar_de). Uma nota abaixo de CHAO_MIN nega duas vezes. O minimapa e o lugar
+            // que ele deu sao esquecidos com 4 (0,6 s) se nada o confirmou, e com mais de 10 se ele estava confirmado. Com um bicho daqui na tela o
+            // chao nao nega: um efeito ou uma imagem por cima do jogo e que o cobre
+            negou = achou || a.nota < 0 || t - t_bicho < BICHO_S ? 0 : negou + (a.nota < CHAO_MIN ? 2 : 1);
+            if (negou > (t - t_certo < CERTO_S ? 10 : 3)) { negou = 0; canto_mapa.reset(); lugar.reset(); t_mapa = t; relato += "o chao nao e o de la, nota " + std::to_string(a.nota) + "\n"; return false; }
         }
         if (!achou) {
             // no mapa todo: a nota tem de chegar a CHAO_BOM e ganhar por CHAO_FOLGA da segunda; "mesmo canto" e a menos de 4 casas
             Chao::Lugar b = chao.procurar(outra);
             if (b.nota < CHAO_BOM || b.nota - outra < CHAO_FOLGA) { palpite.reset(); return false; }
-            a = chao.perto(b.x, b.y, 3);
-            const bool igual = palpite && std::max(std::abs((*palpite)[0] - a.x), std::abs((*palpite)[1] - a.y)) < 4;   // duas vezes seguidas no mesmo canto
-            palpite = std::array<double, 2>{a.x, a.y};
+            chao.z = b.z; a = chao.perto(b.x, b.y, 3);
+            const bool igual = palpite && (*palpite)[2] == b.z && std::max(std::abs((*palpite)[0] - a.x), std::abs((*palpite)[1] - a.y)) < 4;   // duas vezes seguidas no mesmo canto
+            palpite = std::array<double, 3>{a.x, a.y, (double)b.z};
             if (!igual) return false;
         }
         palpite.reset(); no_chao = true; passo[0] = passo[1] = 0; t_chao = t;
@@ -833,6 +884,12 @@ void Visao::ler_gente(const Quadro &q, double t, Leitura &r) {
         if (ancora && !firme) break;
     }
     if (!firme) r.bichos -= ancora;                  // o totem nao e bicho
+    // um bicho daqui confirma o lugar; a cada 0,3 s, e so quando faz mais de 1 s que um foi visto. Seis barras por vez, cada vez de um ponto da lista
+    if (!no_chao && t - t_bicho > 1 && t - t_nomes > .3) {
+        std::vector<Barra> deles; for (auto &b : bs) if (!b.escudo) deles.push_back(b);
+        if (!deles.empty()) std::rotate(deles.begin(), deles.begin() + (size_t)(t / .3) % deles.size(), deles.end());
+        t_nomes = t; if (bicho_daqui(q, deles, 6) > NOME_BOM) { if (t - t_certo > CERTO_S) relato += "bicho daqui\n"; t_bicho = t; }
+    }
     int lidos = 0;
     // O nome em cima de uma barra: um sabido ou ja lido, com nota acima de .5 (o sabido leva .1 de vantagem). Senao le letra a
     // letra, no maximo duas barras por quadro; a leitura vale com nota acima de .55 e tres vezes iguais. O nome ja lido e relido
@@ -1029,7 +1086,7 @@ Leitura Visao::ler(const Quadro &q, double t) {
         // O chao nao deu o lugar neste quadro. Vale o minimapa, se o chao ainda nao tinha achado nada ou se o minimapa foi
         // conferido. Lido por ele, a conta do chao recomeca dessa casa.
         r.minimapa = achar_lugar(q, t); if (!lugar) no_chao = false;
-        if (no_chao && r.minimapa) for (int k = 0, d = chao.z - (*lugar)[2]; k < 2; k++) cam[k] = pe[k] = (*lugar)[k] - d, passo[k] = 0;
+        if (no_chao && r.minimapa) { if (int z = desenho_de((*lugar)[2])) chao.z = z; for (int k = 0, d = chao.z - (*lugar)[2]; k < 2; k++) cam[k] = pe[k] = (*lugar)[k] - d, passo[k] = 0; }
     }
     parte(0);
     const bool velho = no_chao && !r.minimapa;       // sem um nem outro neste quadro: nada a dizer de quem esta onde
@@ -1038,8 +1095,10 @@ Leitura Visao::ler(const Quadro &q, double t) {
         if (t - t_bichos > .5) { t_bichos = t; bichos = 0; for (auto &b : barras(q)) bichos += !b.escudo; }
         r.bichos = bichos; estado = "procurando o lugar no mapa"; return r;
     }
-    r.eu = *lugar; r.certo = t - t_certo < CERTO_S; r.achado = achado;
+    r.eu = *lugar; r.achado = achado;
     if (!velho) { ler_gente(q, t, r); parte(1); if (!janela) return Leitura{}; }       // ler_gente pode dar a janela do jogo por perdida
+    if (t - t_bicho < BICHO_S && !no_chao && r.minimapa) t_certo = t;       // o chao esta coberto, mas o bicho e o minimapa sao daqui
+    r.certo = t - t_certo < CERTO_S;
     ver_onda(q, t, r); parte(2);
     if (!velho) ver_muros(q, t), parte(3);
     for (auto &[c, m] : muros) if (m.vezes > 1) r.muros.push_back({c, m.nasceu, m.visto});      // so a vista duas vezes, ou uma vez bem nitida
