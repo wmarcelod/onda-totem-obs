@@ -4,6 +4,7 @@
 // calma; e marcar de novo nao libera as que foram tiradas antes. Sai com 0 se tudo estiver certo.
 #include "pacote.h"
 #include <cstdio>
+#include <deque>
 
 static int falhas = 0;
 static void confere(bool certo, const char *o_que) { if (!certo) { printf("ERRADO: %s\n", o_que); falhas++; } }
@@ -41,6 +42,13 @@ int main() {
     imagens.permitir(false, 16);
     confere(minuto.corpo(quem, imagens) == resumo, "e com ela desligada");
     confere(nova.corpo(quem, imagens) == quem + ",\"wave\":14000,\"shots\":[]}\n", "desligada de novo, nada vai");
+
+    // 5. a ordem: o que cabe na calma de agora, do mais antigo para o mais novo, com as sequencias por ultimo
+    std::deque<Pacote> f{{1, std::string(500, 's'), true, {}, {}, 0, true}, {2, std::string(400, 'g')}, {3, "m"}, {4, "s", true, {}, {}, 0, true}};
+    auto qual = [&](size_t cabe) { auto k = proximo(f, [&](const Pacote &p) { return p.peso() <= cabe; }); return k == f.end() ? 0. : k->t; };
+    confere(qual(1000) == 2 && qual(100) == 3 && qual(0) == 0, "o envio pequeno nao espera o grande");
+    confere(sobra(f)->t == 1, "com a fila cheia, sai a sequencia mais antiga"); f.erase(f.begin() + 1, f.begin() + 3);
+    confere(qual(1000) == 1 && qual(100) == 4, "sem mais nada, vao as sequencias"); f.clear(); f.push_back({5, "m"}); confere(sobra(f)->t == 5, "sem sequencia, sai o mais antigo");
 
     printf(falhas ? "%d falhas\n" : "pacote: sem a opcao das imagens, nenhuma imagem sai, nem as da fila OK\n", falhas);
     return falhas;

@@ -57,7 +57,10 @@ navegador.
 ## Registro
 
 O conteúdo está no [README](README.md#registro). `trilha.h` grava o que mudou entre quadros. `diario.cpp` grava o que foi avisado 3, 2, 1, 0,5 e
-0,15 s antes de cada onda e confere quem tomou. `pacote.h` monta o envio, que sai longe do totem ou sem ninguém na mira.
+0,15 s antes de cada onda e confere quem tomou. `pacote.h` monta o envio, que sai longe do totem ou sem ninguém na mira, e `selo.h` criptografa.
+
+`sequencia.h` guarda na memória 17 imagens da captura em volta de cada onda, reduzidas para até 1280 pontos de largura, a partir da cópia que a
+leitura já usa. Só vira JPEG quando alguém toma. Se o OBS atrasar mais de 1% dos quadros num minuto, para por 15 minutos.
 
 ## Arquivos
 
@@ -69,7 +72,10 @@ O conteúdo está no [README](README.md#registro). `trilha.h` grava o que mudou 
 | `onda.cpp` | hora da onda e quem ela pega |
 | `lista.cpp`, `avisos.cpp` | Party List, amuleto, anel e boost |
 | `diario.cpp`, `trilha.h`, `pacote.h` | registro |
+| `sequencia.h` | imagens em volta da onda |
+| `maquina.cpp` | dados do computador para o registro |
+| `selo.h`, `chave_registro.h` | criptografia do registro |
 | `mapa.h`, `chao.h`, `muro.h`, `avisos_modelos.h`, `lista_modelo.h` | tabelas geradas |
 | `testar.cpp` | roda a leitura em um vídeo, sem o OBS |
-| `testar_recorte.cpp`, `testar_pacote.cpp` | testes |
+| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp` | testes |
 | `instalar/` | instalador |

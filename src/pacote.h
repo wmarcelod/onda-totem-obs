@@ -20,6 +20,7 @@ public:
 struct Pacote {
     double t; std::string dados; bool leva = true;   // t: a hora da onda ou do minuto. dados: o miolo do JSON, sem o comeco e sem o fim
     std::string tamanhos, fotos; double primeira = 0;     // "[ms a partir da onda,bytes]" de cada imagem; os JPEG, um apos o outro; a hora da mais antiga
+    bool sem_pressa = false;                         // parte de uma sequencia: so vai quando nada mais pode ir, e e a primeira a sair se a fila encher
 
     void anexar(double tirada, const std::string &jpeg) {
         if (fotos.empty() || tirada < primeira) primeira = tirada;
@@ -35,3 +36,12 @@ struct Pacote {
         return quem + dados + ",\"shots\":[" + tamanhos + "]}\n" + fotos;
     }
 };
+
+// O proximo a mandar: o mais antigo que `cabe` na calma de agora, com as sequencias depois de todo o resto. fim: nenhum cabe.
+// Assim um envio grande que espera uma calma maior nao segura os pequenos que chegaram depois.
+template <class Fila, class Cabe> auto proximo(Fila &f, Cabe cabe) {
+    for (bool sem_pressa : {false, true}) for (auto i = f.begin(); i != f.end(); ++i) if (i->sem_pressa == sem_pressa && cabe(*i)) return i;
+    return f.end();
+}
+// O que sai quando a fila passa do teto: a sequencia mais antiga ou, sem nenhuma, o envio mais antigo.
+template <class Fila> auto sobra(Fila &f) { for (auto i = f.begin(); i != f.end(); ++i) if (i->sem_pressa) return i; return f.begin(); }

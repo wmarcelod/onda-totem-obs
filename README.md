@@ -65,14 +65,22 @@ A página é pública.
 Em algumas salas o servidor guarda um registro para depuração. Eu ligo por sala. Nas outras, nada disto é enviado.
 
 - Tudo o que o filtro leu: posição da pt no mapa, vida, magic walls, ondas, o que avisou e quem tomou.
-- Tempos de leitura e de envio, uso de CPU e memória, versão do OBS, tipo de captura e mensagens do filtro.
+- Tempos de cada etapa: desenho, cópia, leitura, envio e resposta.
+- Computador: Windows, processador, memória, placa de vídeo e driver, monitores, tipo de rede, versão e ajustes do OBS, e o uso de cada um por
+  minuto. Diz se a janela da frente é o jogo, o OBS ou outra, sem o nome. Não vai nome do computador ou da conta, IP local, número de série nem
+  lista de programas.
 - Cinco imagens da janela do jogo quando o aviso erra, e uma amostra das outras ondas.
-- Uma imagem reduzida da captura inteira quando ele perde a leitura perto do totem. Vale para captura de jogo, de janela ou vídeo. Captura
-  de monitor não.
+- Até 17 imagens reduzidas da captura inteira, de 2 s antes a 1 s depois da onda, quando quem está com o filtro toma o dano ou alguém toma sem
+  aviso.
+- Uma imagem reduzida da captura inteira quando ele perde a leitura perto do totem.
 - Da página: quem foi escolhido para apitar, se o apito tocou e o navegador.
 
-As imagens mostram o que estiver no jogo, inclusive o chat. Só eu tenho acesso, e apaga em 60 dias. Para não enviar, desmarque o registro ou só as
-imagens.
+A captura inteira só vale para captura de jogo, de janela ou vídeo. Na de monitor, a sequência leva só a janela do jogo e a de leitura perdida não
+é enviada.
+
+As imagens mostram o que estiver no jogo, inclusive o chat. O registro do filtro sai do computador criptografado e só eu tenho a chave; o servidor
+guarda sem conseguir abrir. A leitura ao vivo e o que vem da página não passam por essa criptografia, só pelo HTTPS. Nada é apagado por prazo. Para
+não enviar, desmarque o registro ou só as imagens.
 
 ## Precisão
 

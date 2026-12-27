@@ -13,6 +13,14 @@ O filtro roda dentro do OBS e lê só a imagem capturada. Não abre o processo d
 
 A sala não tem senha. Quem souber o nome vê a pt e pode mandar leitura falsa.
 
+## Registro
+
+Cada envio do registro é fechado no computador com ECDH P-256 e AES-256-GCM (`src/selo.h`), com uma chave nova por envio e a chave pública de
+`src/chave_registro.h`. A privada não fica no site nem no GitHub. O servidor anota a sala, a hora,
+o tamanho, a versão do filtro e quem mandou.
+
+A leitura ao vivo não usa isso: o servidor precisa ler para juntar as transmissões.
+
 ## Atualização
 
 1. Baixa a versão nova de `totem.marcelod.com.br`, ao abrir o OBS e a cada 30 minutos.

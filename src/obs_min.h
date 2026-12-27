@@ -36,6 +36,7 @@ enum { TIPO_FILTRO = 1, SAIDA_VIDEO = 1 << 0, COR_BGRA = 5, SEM_PROFUNDIDADE = 0
 OBS_DLL void obs_register_source_s(const obs_source_info *, size_t);
 OBS_DLL void obs_source_skip_video_filter(obs_source_t *);
 OBS_DLL obs_source_t *obs_filter_get_target(const obs_source_t *);
+OBS_DLL obs_source_t *obs_filter_get_parent(const obs_source_t *);
 OBS_DLL uint32_t obs_source_get_base_width(obs_source_t *);
 OBS_DLL uint32_t obs_source_get_base_height(obs_source_t *);
 OBS_DLL void obs_source_video_render(obs_source_t *);

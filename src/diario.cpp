@@ -42,6 +42,7 @@ void Diario::ver(const Quadro &q, double t, const Leitura &r, const Visao &v, co
     }
     if (!alvo || !r.eu || !v.janela) return;
     Quadrinho k{t, {}, {}}; if (!v.rosas.empty() && v.rosas.back().t == t) k.rosa = v.rosas.back().v;
+    for (auto &g : r.gente) if (!g.nome.empty() && g.eu) meu = g.nome;
     for (auto &g : r.gente) if (!g.nome.empty()) k.gente[g.nome] = {g.casa, g.eu && p.minha.vida >= 0 ? p.minha.vida : g.vida};
     double falta = alvo->t - t;
     // o dito: 1 se a onda deste lado pega a casa da pessoa, 0 se nao. Ficam tambem as magic walls e a minha casa dessa hora
@@ -98,7 +99,8 @@ void Diario::fechar(const Mapa &mapa, const Painel &p) {
         const std::pair<Casa, int> *aqui = nullptr; if (onde < quadros.size()) if (auto i = quadros[onde].gente.find(n); i != quadros[onde].gente.end()) aqui = &i->second;
         int tomou = aqui && claro ? (int)mapa.pega(aqui->first, alvo->lado, de_pe) : -1, v0 = -1, v1 = -1;
         for (auto &k : quadros) if (auto i = k.gente.find(n); i != k.gente.end() && i->second.second >= 0) { if (k.t < alvo->t - .1) v0 = i->second.second; else if (k.t < alvo->t + 1) v1 = v1 < 0 ? i->second.second : std::min(v1, i->second.second); }
-        f.errou |= tomou >= 0 && tomou != ultimo;    // o ultimo dito nao bateu com o que a onda fez
+        f.errou |= tomou >= 0 && tomou != ultimo; f.surpresa |= tomou == 1 && ultimo == 0;      // o ultimo dito nao bateu com o que a onda fez
+        f.tomei |= n == meu && (tomou == 1 || (tomou < 0 && ultimo == 1 && v0 >= 0 && v1 >= 0 && v1 < v0 - 10));       // sem ver o cone, a vida diz
         std::string casa = "null"; if (aqui) snprintf(b, sizeof b, "[%d,%d]", aqui->first[0] - (*eu)[0], aqui->first[1] - (*eu)[1]), casa = b;
         snprintf(b, sizeof b, "\"hit\":%s,\"hp\":[%d,%d]}", tomou < 0 ? "null" : tomou ? "1" : "0", v0, v1);
         // por onde andou e como a vida mexeu, em ms da onda: so quando muda
