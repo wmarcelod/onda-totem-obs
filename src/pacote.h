@@ -16,9 +16,9 @@ public:
     bool permite(double tirada) const { const double d = desde; return d >= 0 && tirada >= d; }
 };
 
-// Um envio a espera. onda: o registro de uma onda, que leva a lista "shots" e pode levar imagens; senao, o resumo de um minuto.
+// Um envio a espera. leva: o registro de uma onda ou de uma leitura perdida, com a lista "shots" e as imagens; senao, o resumo de um minuto.
 struct Pacote {
-    double t; std::string dados; bool onda = true;   // t: a hora da onda ou do minuto. dados: o miolo do JSON, sem o comeco e sem o fim
+    double t; std::string dados; bool leva = true;   // t: a hora da onda ou do minuto. dados: o miolo do JSON, sem o comeco e sem o fim
     std::string tamanhos, fotos; double primeira = 0;     // "[ms a partir da onda,bytes]" de cada imagem; os JPEG, um apos o outro; a hora da mais antiga
 
     void anexar(double tirada, const std::string &jpeg) {
@@ -26,11 +26,11 @@ struct Pacote {
         tamanhos += (tamanhos.empty() ? "[" : ",[") + std::to_string(std::lround((tirada - t) * 1000)) + "," + std::to_string(jpeg.size()) + "]"; fotos += jpeg;
     }
     // quanto o envio pesa sem o comeco (`quem`), contando as imagens: para o teto da fila e para o tempo que o envio leva
-    size_t peso() const { return dados.size() + (onda ? sizeof(",\"shots\":[]") - 1 + tamanhos.size() : 0) + 2 + fotos.size(); }
+    size_t peso() const { return dados.size() + (leva ? sizeof(",\"shots\":[]") - 1 + tamanhos.size() : 0) + 2 + fotos.size(); }
     // O corpo do envio, montado de novo a cada tentativa: `quem` abre o JSON. As imagens so vao se a opcao as permite agora,
     // todas ou nenhuma: basta uma tirada antes de a opcao ser ligada para o envio ir so com o texto.
     std::string corpo(const std::string &quem, const Imagens &imagens) const {
-        if (!onda) return quem + dados + "}\n";
+        if (!leva) return quem + dados + "}\n";
         if (fotos.empty() || !imagens.permite(primeira)) return quem + dados + ",\"shots\":[]}\n";
         return quem + dados + ",\"shots\":[" + tamanhos + "]}\n" + fotos;
     }

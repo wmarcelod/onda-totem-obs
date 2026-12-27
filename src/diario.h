@@ -1,5 +1,6 @@
 // O registro para conferir o aviso depois: a cada onda, o que este filtro disse de cada pessoa na tela e se a casa dela acendeu mesmo.
-// Vai na hora calma, por outra ligacao, e so para a sala que pede. Se os dois nao batem e a pessoa deixou, vao junto tres imagens da janela do jogo.
+// Vai na hora calma, por outra ligacao, e so para a sala que pede. Se os dois nao batem, vao junto cinco imagens da janela do jogo; e tambem
+// uma vez a cada dez ondas que bateram, para conferir se bateram mesmo. Sem imagem nenhuma se a pessoa desmarcou a opcao.
 // Quem chama: a thread de leitura do filtro (plugin.cpp) e o teste (testar.cpp), com cada quadro lido. Sai o Registro de cada onda, que
 // plugin.cpp poe na fila de envio.
 #pragma once
@@ -8,9 +9,12 @@
 // t: a hora prevista da onda (s) e lado: o dela. errou: o ultimo aviso dado a alguem nao bateu com o que a onda fez
 struct Registro {
     double t = 0; int lado = 0; bool errou = false; std::string dados;                       // dados: o miolo do JSON, sem as horas do site
-    struct Foto { double t; std::vector<uint8_t> bgr; }; std::vector<Foto> fotos;             // LARGURA x ALTURA, sem comprimir
+    struct Foto { double t; int l, a; std::vector<uint8_t> bgr; }; std::vector<Foto> fotos;    // l x a pontos, sem comprimir
     static constexpr int LARGURA = 480, ALTURA = 352;                                         // 32 por casa: o tamanho natural do desenho do jogo
 };
+
+// Um pedaco do quadro (canto e tamanho em pontos) reduzido a l x a.
+Registro::Foto tirar(const Quadro &q, const Visao::Ret &j, double t, int l, int a);
 
 // Uma porcao de medidas em ms: a do meio, a que so 10% passam e a pior.
 struct Tempos {
@@ -31,5 +35,5 @@ private:
     void fechar(const Mapa &mapa, const Painel &p);  // a onda passou: monta o Registro dela
     // alvo: a onda acompanhada agora. ditos, quadros e fotos: o que foi guardado dela. muros, eu: as magic walls e a minha casa no ultimo dito
     std::optional<Proxima> alvo; std::vector<Dito> ditos; std::deque<Quadrinho> quadros; std::vector<Registro::Foto> fotos; std::map<Casa, Muro> muros; std::optional<Casa> eu;
-    std::optional<Registro> feito; Tempos gastos;    // feito: o registro a entregar. gastos: os ms de cada leitura desde o registro anterior
+    std::optional<Registro> feito; Tempos gastos; int certas = 0, caladas = 0;    // feito: o registro a entregar. gastos: os ms de cada leitura desde o registro anterior. certas: ondas que bateram. caladas: as que nao vi na tela
 };

@@ -1,13 +1,13 @@
 // O registro de cada onda: perto da hora dela guarda o que o filtro dizia de cada pessoa e o que cada quadro mostra; depois acha o quadro
 // em que o cone acendeu e diz quem a onda pegou. Quem chama: Diario::ver, com cada quadro lido (plugin.cpp e testar.cpp). Sai o Registro,
-// com o miolo do JSON e, se o aviso errou, tres imagens da janela do jogo.
+// com o miolo do JSON e, se o aviso errou, cinco imagens da janela do jogo.
 #include "diario.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
-static const double DIZ[] = {1, .5, .15}, OLHA[] = {-.5, .1, .6};        // segundos antes da onda em que anoto o que disse; e segundos depois dela (negativo: antes) em que tiro cada imagem
+static const double DIZ[] = {3, 2, 1, .5, .15}, OLHA[] = {-1, -.4, .1, .5, 1};        // segundos antes da onda em que anoto o que disse; e segundos depois dela (negativo: antes) em que tiro cada imagem
 static const double ANTES = .5, DEPOIS = 1.1, FECHA = 1.2;               // segundos: de quanto antes a quanto depois da hora prevista a onda pode acender; e quando a conta dela e fechada
 
 std::string Tempos::resumo() {
@@ -15,9 +15,9 @@ std::string Tempos::resumo() {
     std::sort(v.begin(), v.end()); char b[60]; snprintf(b, sizeof b, "[%.1f,%.1f,%.0f]", v[v.size() / 2], v[v.size() * 9 / 10], v.back()); v.clear(); return b;
 }
 
-// A janela do jogo reduzida a LARGURA x ALTURA, em BGR: cada ponto e a media dos pontos do quadro que caem nele.
-static Registro::Foto tirar(const Quadro &q, const Visao::Ret &j, double t) {
-    const int L = Registro::LARGURA, A = Registro::ALTURA; Registro::Foto f{t, std::vector<uint8_t>((size_t)L * A * 3)};
+// Em BGR: cada ponto e a media dos pontos do quadro que caem nele.
+Registro::Foto tirar(const Quadro &q, const Visao::Ret &j, double t, int L, int A) {
+    Registro::Foto f{t, L, A, std::vector<uint8_t>((size_t)L * A * 3)};
     for (int y = 0; y < A; y++) {
         int y0 = std::clamp((int)(j.y + y * j.h / A), 0, q.h - 1), y1 = std::clamp((int)(j.y + (y + 1) * j.h / A), y0 + 1, q.h);
         for (int x = 0; x < L; x++) {
@@ -29,7 +29,7 @@ static Registro::Foto tirar(const Quadro &q, const Visao::Ret &j, double t) {
     return f;
 }
 
-// Com cada quadro lido. Comeca a acompanhar uma onda quando falta pouco mais de 1 s para ela; dai em diante guarda cada quadro, anota nas
+// Com cada quadro lido. Comeca a acompanhar uma onda quando faltam pouco mais de 3 s para ela; dai em diante guarda cada quadro, anota nas
 // horas de DIZ o que o filtro dizia de cada pessoa e tira as imagens nas horas de OLHA. FECHA segundos depois da onda, fecha a conta.
 void Diario::ver(const Quadro &q, double t, const Leitura &r, const Visao &v, const Painel &p, bool imagens, double gasto) {
     gastos.por(gasto);
@@ -49,7 +49,7 @@ void Diario::ver(const Quadro &q, double t, const Leitura &r, const Visao &v, co
         Dito d{falta, {}}; for (auto &g : r.gente) if (!g.nome.empty()) d.gente[g.nome] = {g.casa, p.lados(g.casa, v.mapa, *alvo) >> alvo->lado & 1};
         ditos.push_back(d); muros = p.muros; eu = r.eu;
     }
-    if (imagens && fotos.size() < std::size(OLHA) && -falta >= OLHA[fotos.size()]) fotos.push_back(tirar(q, *v.janela, t));
+    if (imagens && fotos.size() < std::size(OLHA) && -falta >= OLHA[fotos.size()]) fotos.push_back(tirar(q, *v.janela, t, Registro::LARGURA, Registro::ALTURA));
     quadros.push_back(std::move(k));
 }
 
@@ -105,8 +105,8 @@ void Diario::fechar(const Mapa &mapa, const Painel &p) {
         std::string andou, vida; std::optional<Casa> pisou; int tinha = -1;
         for (auto &k : quadros) if (auto i = k.gente.find(n); i != k.gente.end()) {
             const int ms = (int)std::lround((k.t - alvo->t) * 1000); auto &[c, h] = i->second; char m[48];
-            if ((!pisou || *pisou != c) && andou.size() < 400) snprintf(m, sizeof m, "%s[%d,%d,%d]", andou.empty() ? "" : ",", ms, c[0] - (*eu)[0], c[1] - (*eu)[1]), andou += m, pisou = c;
-            if (h >= 0 && h != tinha && vida.size() < 300) snprintf(m, sizeof m, "%s[%d,%d]", vida.empty() ? "" : ",", ms, h), vida += m, tinha = h;
+            if ((!pisou || *pisou != c) && andou.size() < 900) snprintf(m, sizeof m, "%s[%d,%d,%d]", andou.empty() ? "" : ",", ms, c[0] - (*eu)[0], c[1] - (*eu)[1]), andou += m, pisou = c;
+            if (h >= 0 && h != tinha && vida.size() < 600) snprintf(m, sizeof m, "%s[%d,%d]", vida.empty() ? "" : ",", ms, h), vida += m, tinha = h;
         }
         b[strlen(b) - 1] = 0;                        // tira o }
         g += (g.empty() ? "" : ",") + ("{\"n\":\"" + n.substr(0, 30)) + "\",\"at\":" + casa + ",\"said\":[" + disse + "]," + b + ",\"path\":[" + andou + "],\"life\":[" + vida + "]}";
@@ -119,7 +119,15 @@ void Diario::fechar(const Mapa &mapa, const Painel &p) {
     // acendeu (-9: nao acendeu na tela). ms: o resumo dos tempos de leitura. reads: quantas leituras
     const int lidos = (int)gastos.v.size();
     snprintf(b, sizeof b, ",\"side\":%d,\"cone\":[%d,%d],\"fit\":%.2f,\"delay\":%.2f,\"ms\":%s,\"reads\":%d,", alvo->lado, cone, (int)s.size(), explica, onde < quadros.size() ? quadros[onde].t - alvo->t : -9., gastos.resumo().c_str(), lidos);
-    f.dados = b + ("\"people\":[" + g + "],\"walls\":[" + w + "]"); if (f.errou) f.fotos = std::move(fotos);      // as imagens so vao quando errou
+    f.dados = b + ("\"people\":[" + g + "],\"walls\":[" + w + "]");
+    snprintf(b, sizeof b, ",\"me\":[%d,%d,%d]", (*eu)[0], (*eu)[1], (*eu)[2]); f.dados += b;       // a minha casa no mapa: at, path e walls contam a partir dela
+    // when: quantos ms antes da onda cada `said` foi anotado
+    std::string quando; for (auto &d : ditos) quando += (quando.empty() ? "" : ",") + std::to_string((int)std::lround(-d.falta * 1000)); f.dados += ",\"when\":[" + quando + "]";
+    // As imagens vao sempre que errou. Das outras vai uma amostra: uma em dez das que bateram, para conferir se bateram mesmo, e uma em
+    // cinco das que deviam ter aparecido na tela (12 casas do cone ou mais) e nao apareceram.
+    int cabia = 0; for (auto k = quadros.rbegin(); k != quadros.rend(); ++k) if (!k->rosa.empty()) { for (auto &[c, x] : k->rosa) cabia += mapa.pega(c, alvo->lado, {}); break; }
+    const char *porque = f.errou ? "wrong" : claro && certas++ % 10 == 0 ? "sample" : onde == quadros.size() && cabia >= 12 && caladas++ % 5 == 0 ? "unseen" : nullptr;
+    if (porque) f.fotos = std::move(fotos), f.dados += ",\"why\":\"" + std::string(porque) + "\"";
     feito = std::move(f);
 }
 

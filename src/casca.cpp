@@ -169,7 +169,7 @@ static bool toque(obs_properties_t *p, obs_property_t *q, void *d) { auto c = (C
 extern "C" __declspec(dllexport) void obs_module_set_pointer(obs_module_t *) {}
 extern "C" __declspec(dllexport) uint32_t obs_module_ver() { return 28u << 24; }
 extern "C" __declspec(dllexport) const char *obs_module_name() { return "Onda do totem"; }
-extern "C" __declspec(dllexport) const char *obs_module_description() { return "Mostra no site quem da party vai tomar o dano da onda do totem, pela imagem do jogo."; }
+extern "C" __declspec(dllexport) const char *obs_module_description() { return "Mostra no site quem da pt vai tomar a onda do totem."; }
 extern "C" __declspec(dllexport) void obs_module_unload() { { std::lock_guard l(g.t_sono); g.saindo = true; } g.sono.notify_all(); aprovar(); }
 // O OBS chama uma vez, ao carregar a DLL: escolhe o miolo, registra o filtro "Onda do totem" e liga a thread da atualizacao.
 extern "C" __declspec(dllexport) bool obs_module_load() {

@@ -31,7 +31,8 @@ enum { TIPO_FILTRO = 1, SAIDA_VIDEO = 1 << 0, COR_BGRA = 5, SEM_PROFUNDIDADE = 0
 
 // obs_*: a fonte, os ajustes guardados e os campos da janela de opcoes. gs_*: desenhar a fonte numa textura e copiar a imagem para a
 // memoria; obs_enter_graphics e obs_leave_graphics: para usar as gs_* fora da thread de video. os_gettime_ns: o relogio, em ns.
-// blog: uma linha no log do OBS.
+// blog: uma linha no log do OBS. obs_source_get_id: que tipo de captura e. Os de obs_get_*: a versao do OBS e quantos quadros ele desenhou e
+// quantos atrasou, para o registro.
 OBS_DLL void obs_register_source_s(const obs_source_info *, size_t);
 OBS_DLL void obs_source_skip_video_filter(obs_source_t *);
 OBS_DLL obs_source_t *obs_filter_get_target(const obs_source_t *);
@@ -51,6 +52,10 @@ OBS_DLL obs_property_t *obs_properties_add_bool(obs_properties_t *, const char *
 OBS_DLL obs_property_t *obs_properties_add_button(obs_properties_t *, const char *, const char *, bool (*)(obs_properties_t *, obs_property_t *, void *));
 OBS_DLL obs_property_t *obs_properties_get(obs_properties_t *, const char *);
 OBS_DLL void obs_property_set_description(obs_property_t *, const char *);
+OBS_DLL const char *obs_source_get_id(const obs_source_t *);
+OBS_DLL const char *obs_get_version_string();
+OBS_DLL uint32_t obs_get_total_frames();
+OBS_DLL uint32_t obs_get_lagged_frames();
 OBS_DLL void obs_enter_graphics();
 OBS_DLL void obs_leave_graphics();
 OBS_DLL gs_texrender_t *gs_texrender_create(int, int);

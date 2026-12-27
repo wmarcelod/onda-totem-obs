@@ -53,8 +53,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR linha, int) {
         wchar_t eu[600]; GetModuleFileNameW(nullptr, eu, 600); SHELLEXECUTEINFOW s{sizeof s}; s.fMask = SEE_MASK_NOCLOSEPROCESS; s.lpVerb = L"runas"; s.lpFile = eu; s.lpParameters = L"/copiar"; s.nShow = SW_SHOWNORMAL;
         if (ShellExecuteExW(&s) && s.hProcess) WaitForSingleObject(s.hProcess, INFINITE), GetExitCodeProcess(s.hProcess, &r), CloseHandle(s.hProcess); else r = GetLastError();
     }
-    if (r) { diz((L"Não deu para instalar. Erro do Windows: " + std::to_wstring(r)).c_str(), MB_ICONERROR); return (int)r; }
-    std::wstring t = aberto() ? L"Pronto. Feche o OBS e abra de novo." : obs.empty() ? L"O filtro está no lugar, mas não achei o OBS neste computador. Instale o OBS para usar." : L"Pronto. Abra o OBS.";
-    if (primeira) t += L"\n\nNo OBS, clique com o botão direito na captura do jogo, em Filtros, no + e em Onda do totem. Depois escreva o código ou o nome da sala.";
+    if (r) { diz((L"Não instalou. Erro do Windows: " + std::to_wstring(r)).c_str(), MB_ICONERROR); return (int)r; }
+    std::wstring t = aberto() ? L"Pronto. Feche o OBS e abra de novo." : obs.empty() ? L"O filtro foi instalado, mas não achei o OBS neste computador." : L"Pronto. Abra o OBS.";
+    if (primeira) t += L"\n\nDepois, na captura do jogo: botão direito, Filtros, +, Onda do totem. Escreva o nome da sala.";
     diz(t.c_str(), MB_ICONINFORMATION); return 0;
 }
