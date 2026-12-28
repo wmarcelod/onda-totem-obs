@@ -2,10 +2,10 @@
 // ja tem; nao abre o jogo e nao guarda video. Para a sala que pede, manda depois, na hora calma, o registro: os tempos, tudo o que leu (trilha.h),
 // o que disse de cada onda (diario.h), como esta o computador (maquina.h) e imagens quando o aviso errou ou quando perdeu a leitura.
 //
-// Quem chama: a casca (casca.cpp), pela tabela NUCLEO do fim deste arquivo. Cada filtro tem tres threads, alem da de video do OBS:
+// Quem chama: a casca (casca.cpp), pela tabela NUCLEO do fim deste arquivo. Cada filtro tem tres threads, alem da de video do OBS e das tres conexoes do envio:
 //   video do OBS (`quadro`, `pegar`)  copia o quadro, ou so os pedacos dele que a leitura usa, a cada 50 ms
 //   leitor (`ler`)                    le o quadro (visao.cpp), junta com as leituras de antes (onda.cpp) e deixa a foto pronta
-//   carteiro (`entregar`)             acerta o relogio com o site e manda a leitura por HTTPS
+//   carteiro (`entregar`)             acerta o relogio com o site e manda a leitura por HTTPS, em tres conexoes (correio.h)
 //   arquivista (`arquivar`)           manda o registro (diario.cpp), devagar e so na hora calma
 // O que sai do computador: a mensagem JSON de onda.cpp para /publish e, se a sala pede, o registro para /debug, criptografado (selo.h).
 #define NOMINMAX
@@ -23,6 +23,7 @@
 #include "versao.h"
 #include "avisos.h"
 #include "chave_registro.h"
+#include "correio.h"
 #include "diario.h"
 #include "maquina.h"
 #include "pacote.h"
@@ -44,72 +45,6 @@ static void nucleo_rapido() {
     SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &s, sizeof s);
 }
 
-// ------------------------------------------------------------------ correio: um pedido por vez, sem pressa e sem travar ninguem
-struct Correio {
-    HINTERNET sessao = nullptr, ligacao = nullptr; std::string endereco; std::wstring caminho; bool seguro = true;
-    struct Amostra { double t, volta, dif; }; std::deque<Amostra> amostras;
-    std::set<std::string> nomes;                     // como o site escreve o nome de cada um
-    const std::atomic<bool> *pare = nullptr;         // o filtro esta fechando: larga o envio devagar no meio
-    double volta = 0;                                // ms da ultima ida e volta
-    DWORD falha = 0;                                 // o erro do Windows do ultimo envio sem resposta
-
-    ~Correio() { fechar(); }
-    void fechar() { if (ligacao) WinHttpCloseHandle(ligacao); if (sessao) WinHttpCloseHandle(sessao); ligacao = sessao = nullptr; }
-    bool abrir(const std::string &url) {
-        if (ligacao && url == endereco) return true;
-        fechar(); endereco = url; amostras.clear();
-        std::wstring u(url.begin(), url.end()); wchar_t host[256] = {}, cam[512] = {};
-        URL_COMPONENTS c{}; c.dwStructSize = sizeof c; c.lpszHostName = host; c.dwHostNameLength = 255; c.lpszUrlPath = cam; c.dwUrlPathLength = 511;
-        if (!WinHttpCrackUrl(u.c_str(), 0, 0, &c)) return false;
-        seguro = c.nScheme == INTERNET_SCHEME_HTTPS; caminho = cam;
-        sessao = WinHttpOpen(L"onda-totem-obs/" VERSAO_TEXTO, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
-        if (sessao) WinHttpSetTimeouts(sessao, 2000, 2000, 2000, 2000), ligacao = WinHttpConnect(sessao, host, c.nPort, 0);
-        return ligacao != nullptr;
-    }
-    // o status da resposta, ou 0 sem rede. Toda resposta tambem acerta o relogio: o site diz quando recebeu e quando respondeu
-    // (ms do relogio dele), e daqui sai a ida e volta sem o tempo que ele gastou, e a diferenca entre os dois relogios supondo
-    // a ida igual a volta. `codigo` vai no cabecalho Authorization: e o codigo de quem transmite ou o nome da sala
-    int mandar(const std::string &codigo, const std::string &corpo, const wchar_t *onde = nullptr) {
-        HINTERNET r = WinHttpOpenRequest(ligacao, L"POST", onde ? onde : caminho.c_str(), nullptr, nullptr, nullptr, seguro ? WINHTTP_FLAG_SECURE : 0);
-        if (!r) return 0;
-        std::wstring cab = L"Content-Type: application/json\r\nAuthorization: Bearer " + std::wstring(codigo.begin(), codigo.end());
-        double saiu = agora() * 1000; DWORD st = 0, n = sizeof st; std::string texto; int status = 0;
-        // o registro vai aos poucos (uns 130 KB/s), para nao disputar com a transmissao de quem joga
-        BOOL foi = WinHttpSendRequest(r, cab.c_str(), (DWORD)-1, onde ? nullptr : (void *)corpo.data(), onde ? 0 : (DWORD)corpo.size(), (DWORD)corpo.size(), 0);
-        for (size_t i = 0; onde && foi && i < corpo.size() && !(pare && *pare); i += 4096) { DWORD n = 0; foi = WinHttpWriteData(r, corpo.data() + i, (DWORD)std::min<size_t>(4096, corpo.size() - i), &n); Sleep(25); }
-        falha = 0; if (!foi || !WinHttpReceiveResponse(r, nullptr)) falha = GetLastError(); else {
-            double voltou = agora() * 1000;
-            WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &st, &n, nullptr); status = (int)st;
-            char b[512]; DWORD lido = 0; while (texto.size() < 4096 && WinHttpReadData(r, b, sizeof b, &lido) && lido) texto.append(b, lido);
-            double recebido = numero(texto, "\"received\""), respondido = numero(texto, "\"time\"");
-            if (recebido > 0 && respondido > 0) {
-                amostras.push_back({voltou, std::max(0., voltou - saiu - (respondido - recebido)), (recebido - saiu + respondido - voltou) / 2});
-                if (amostras.size() > 60) amostras.pop_front();
-            }
-        }
-        volta = agora() * 1000 - saiu;
-        // a resposta traz os nomes como o site os escreve (ate 12, de ate 30 letras): a leitura passa a preferi-los
-        if (status == 200) if (size_t i = texto.find("\"names\""); i != std::string::npos && (i = texto.find('[', i)) != std::string::npos) {
-            nomes.clear();
-            for (size_t f = texto.find(']', i), a; (a = texto.find('"', i)) < f && nomes.size() < 12; ) {
-                size_t b = texto.find('"', a + 1); if (b == std::string::npos) break;
-                std::string n = texto.substr(a + 1, b - a - 1); if (n.size() < 31 && n.find('\\') == std::string::npos) nomes.insert(n);
-                i = b + 1;
-            }
-        }
-        WinHttpCloseHandle(r); return status;
-    }
-    static double numero(const std::string &s, const char *k) { size_t i = s.find(k); return i == std::string::npos || (i = s.find(':', i)) == std::string::npos ? 0 : atof(s.c_str() + i + 1); }
-    // quanto o relogio do site esta a frente do nosso (ms) e o erro possivel: a mediana das tres idas e voltas mais curtas
-    std::optional<std::pair<double, double>> relogio() const {
-        std::vector<std::pair<double, double>> v; double t = agora() * 1000;
-        for (auto &a : amostras) if (t - a.t < 45000) v.push_back({a.volta, a.dif});
-        if (v.size() < 4) return std::nullopt;       // a primeira paga a abertura da conexao
-        std::sort(v.begin(), v.end()); double d[3] = {v[0].second, v[1].second, v[2].second}; std::sort(d, d + 3);
-        return std::pair{d[1], v[2].first / 2};
-    }
-};
-
 // Quanto levou algo que se repete na thread de video do OBS, que nao pode esperar por tranca nenhuma.
 struct Relogio {
     std::atomic<uint32_t> n{0}, soma{0}, pior{0};    // em microssegundos
@@ -121,21 +56,21 @@ struct Relogio {
 struct Contas {
     static constexpr size_t DITO = 12'000, CENAS = 48'000;       // letras de estados e de trilha num minuto; o que passar disso so e contado
     struct Minuto {
-        Tempos leitura, parte[5], fila, passo, idade, volta; std::map<int, int> status; std::string dito, cenas; int cortes = 0; double desde = 0, ate = 0; int w = 0, h = 0;
+        Tempos leitura, parte[5], fila, passo, idade, volta; std::map<int, int> status; std::string dito, cenas; int cortes = 0; double desde = 0, ate = 0; int w = 0, h = 0, reservas = 0;
         std::string texto(double dif, double erro) {
             const char *nome[] = {"place", "people", "wave", "walls", "panel"}; std::string p, s; for (int i = 0; i < 5; i++) p += (i ? ",\"" : "\"") + std::string(nome[i]) + "\":" + parte[i].resumo();
             for (auto &[k, n] : status) s += (s.empty() ? "\"" : ",\"") + std::to_string(k) + "\":" + std::to_string(n);
             SYSTEM_INFO i; GetSystemInfo(&i); const size_t lidas = leitura.v.size();
             return ",\"at\":" + std::to_string((long long)std::llround(desde * 1000 + dif)) + ",\"span\":" + std::to_string((int)(ate - desde)) + ",\"clock\":" + std::to_string((int)std::min(erro, 9999.)) + ",\"size\":[" + std::to_string(w) + "," + std::to_string(h) + "],\"cores\":" + std::to_string(i.dwNumberOfProcessors)
-                + ",\"reads\":" + std::to_string(lidas) + ",\"ms\":" + leitura.resumo() + ",\"wait\":" + fila.resumo() + ",\"gap\":" + passo.resumo() + ",\"parts\":{" + p + "},\"age\":" + idade.resumo() + ",\"trip\":" + volta.resumo() + ",\"status\":{" + s + "},\"log\":[" + dito + "],\"trail\":[" + cenas + "],\"cut\":" + std::to_string(cortes);
+                + ",\"reads\":" + std::to_string(lidas) + ",\"ms\":" + leitura.resumo() + ",\"wait\":" + fila.resumo() + ",\"gap\":" + passo.resumo() + ",\"parts\":{" + p + "},\"age\":" + idade.resumo() + ",\"trip\":" + volta.resumo() + ",\"status\":{" + s + "},\"spare\":" + std::to_string(reservas) + ",\"log\":[" + dito + "],\"trail\":[" + cenas + "],\"cut\":" + std::to_string(cortes);
         }
     };
     void leu(double t, double comecou, double ms, const float *p, double painel, int lw, int lh) {
         std::lock_guard l(tranca); if (ultima > 0) m.passo.por((t - ultima) * 1000);
         ultima = t; m.fila.por((comecou - t) * 1000); m.leitura.por(ms); for (int i = 0; i < 4; i++) if (p[i] > 0) m.parte[i].por(p[i]); m.parte[4].por(painel); m.w = lw; m.h = lh;
     }
-    void foi(double saiu, double velha, double ms, int st) {
-        std::lock_guard l(tranca); m.idade.por(velha); m.volta.por(ms); m.status[st]++; idas.push_back({saiu, velha, ms, (double)st}); if (idas.size() > 40) idas.pop_front();
+    void foi(double saiu, double velha, double ms, int st, bool reserva) {
+        std::lock_guard l(tranca); m.idade.por(velha); m.volta.por(ms); m.status[st]++; m.reservas += reserva; idas.push_back({saiu, velha, ms, (double)st}); if (idas.size() > 40) idas.pop_front();
     }
     void anota(const std::string &s) {
         const double t = agora(); std::lock_guard l(tranca); if (m.desde <= 0) return;
@@ -187,6 +122,7 @@ struct Filtro {
     std::mutex t_foto; std::condition_variable leu; bool nova = false; std::optional<Painel> foto; std::set<std::string> nomes; std::string estado_leitura = "aguardando a imagem", estado_vida, estado_avisos, estado_site, codigo, endereco, pagina; int faltas = 0; double mudou = -1e9;      // `mudou`: a hora da ultima tecla no nome ou no codigo
     Relogio desenhar, copiar, fotografar; std::atomic<uint32_t> ocupado{0};      // desenhar a fonte e pedir a copia; trazer a copia; guardar uma imagem da sequencia; copias que esperaram o quadro seguinte
     Sequencia sequencia; std::atomic<double> pausada{0};      // as imagens em volta da onda, e ate quando elas param porque o OBS atrasou
+    std::atomic<double> rede_ruim{0};                 // ate quando o registro espera, porque um envio se perdeu ou passou de 1 s
     std::atomic<double> perto_em{-1e9};              // quando leu um totem por perto pela ultima vez
     std::atomic<const char *> tipo{""};               // o tipo da captura, como o OBS o chama: game_capture, window_capture, monitor_capture...
     std::mutex t_fila; std::condition_variable tem_registro; std::deque<Registro> fila; Imagens imagens; std::atomic<bool> registra{true}, pede{false}; std::atomic<double> dif{hora_do_windows() - agora() * 1000}, erro{9999}, calmo{0}, brecha{0}, lido_em{0}; Contas contas;      // dif: ms que o relogio do site esta a frente do de `agora`, e ate acertar com ele, a hora do Windows; erro: quanto isso pode errar. calmo, brecha: ate quando da para mandar o registro
@@ -304,45 +240,50 @@ struct Filtro {
         }
     }
 
-    // a thread do carteiro. Respostas do site: 401 codigo recusado, 409 o codigo esta em uso em outro lugar, 410 leitura velha
-    // (o relogio e acertado de novo), 423 sala cheia, 429 depressa demais. Depois de cada uma espera a `folga`, em segundos
+    // a thread do carteiro: decide o que sai e quando, e as vias (correio.h) mandam. Respostas do site: 401 codigo recusado, 409 o codigo
+    // esta em uso em outro lugar, 410 leitura velha (outra mais nova chegou antes, ou esta demorou no caminho), 423 sala cheia, 429
+    // depressa demais. Depois delas espera um pouco; sem resposta, nao espera: a leitura seguinte vai por outra via
     void entregar() {
-        nucleo_rapido(); Correio c; std::string dito, antes; double mandado = -1e9, folga = 0, espera = 0; bool no_ar = false;
-        auto fim = [&](const std::string &cod) { if (no_ar) c.mandar(cod, "{\"id\":\"" + id + "\",\"rank\":0,\"end\":true}"); no_ar = false; };
-        std::string cod, url;
+        nucleo_rapido(); Vias vias([this] { { std::lock_guard l(t_foto); nova = true; } leu.notify_one(); });
+        std::string dito, antes, cod, url, e = "parado"; double mandado = -1e9, entregue = -1e9, espera = 0; bool no_ar = false;
+        auto fim = [&](const std::string &c, const std::string &u) { if (no_ar) vias.esvaziar(1), vias.mandar({c, u.empty() ? SITE : u, "{\"id\":\"" + id + "\",\"rank\":0,\"end\":true}", agora()}); no_ar = false; antes.clear(); };
         while (true) {
             {
-                std::unique_lock l(t_foto); leu.wait_for(l, std::chrono::milliseconds((int)((folga > 0 ? std::min(folga, .5) : RITMO) * 1000)), [&] { return sair || (nova && folga <= 0); });
+                std::unique_lock l(t_foto); leu.wait_for(l, std::chrono::microseconds((int)(std::min(RITMO, vias.falta(agora())) * 1e6)), [&] { return sair || nova; });
                 if (sair) break;
                 nova = false;
             }
-            double t = agora(); std::optional<Painel> p; std::string velho = cod; int falta;
+            double t = agora(); std::optional<Painel> p; std::string velho = cod, sitio = url; int falta;
             { std::lock_guard l(t_foto); p = foto; falta = faltas; if (t - mudou > PRONTO) cod = codigo, url = endereco; }      // meio nome digitado nao vira sala
-            if (cod != velho) fim(velho), antes.clear(), espera = 0;          // mudou de sala: sai da outra na hora
-            if (t < espera) continue;
-            folga = 0; std::string e;
-            if (cod.empty()) e = "parado";
-            else if (!c.abrir(url.empty() ? SITE : url)) e = "endereço inválido";
-            else if (!p || t - p->t_leitura > VELHA || !p->perto(mapa) || !p->proxima(t)) { fim(cod); e = "esperando a leitura da imagem"; }
-            else {
-                int st = 200; auto rel = c.relogio();
-                if (!rel) { st = c.mandar(cod, "{\"id\":\"" + id + "\",\"rank\":0,\"ping\":true}"); folga = .05; e = "acertando o relógio"; }
-                else {
-                    // o que mudou: tudo menos as horas, que andam sozinhas
-                    std::string corpo = p->corpo(t, mapa, rel->first, rel->second, id); if (falta) corpo.insert(corpo.size() - 1, ",\"lacks\":" + std::to_string(falta));
-                    size_t i = corpo.find("\"people\""); std::string agora_ = corpo.substr(i == std::string::npos ? 0 : i);
-                    if (no_ar && t - mandado < (agora_ == antes ? BATIDA : ENTRE)) continue;
-                    st = c.mandar(cod, corpo); if (!st) contas.anota("rede: erro " + std::to_string(c.falha)); contas.foi(t, (t - p->t_leitura) * 1000, c.volta, st); if (st == 200) no_ar = true, antes = agora_, mandado = t; e = "enviando";
-                }
-                if (st == 401) e = "o site recusou o código", folga = 30; else if (st == 409) e = "código já em uso em outro lugar", folga = 5;
-                else if (st == 410) c.amostras.clear(); else if (st == 429) folga = .3; else if (st == 423) e = "sala cheia, já tem 12 transmitindo", folga = 10; else if (st != 200) e = st ? "o site respondeu " + std::to_string(st) : "sem resposta do site", folga = 3;
+            if (cod != velho || url != sitio) fim(velho, sitio), vias.esvaziar(1), espera = 0;          // mudou de sala: sai da outra na hora
+            for (auto &r : vias.voltaram()) {
+                if (r.ida.leitura) contas.foi(r.ida.saiu, r.ida.velha * 1000, r.ms, r.status, r.ida.reserva);
+                if (!r.status || r.ms > 1000) rede_ruim = t + 20;
+                if (r.status == 200) { if (r.ida.leitura) no_ar = true, entregue = std::max(entregue, r.ida.saiu), e = "enviando"; }
+                else if (r.status == 401) e = "o site recusou o código", espera = t + 30; else if (r.status == 409) e = "código já em uso em outro lugar", espera = t + 5;
+                else if (r.status == 423) e = "sala cheia, já tem 12 transmitindo", espera = t + 10; else if (r.status == 429) espera = t + .3;
+                else if (!r.status) { contas.anota("rede: erro " + std::to_string(r.falha) + " na via " + std::to_string(r.via + 1) + ", " + std::to_string((int)r.ms) + " ms"); if (t - entregue > 2) e = "sem resposta do site"; if (r.ms < 500) espera = t + 1; }
+                else if (r.status != 410) e = "o site respondeu " + std::to_string(r.status), espera = t + (r.status < 500 ? 3 : 1);
             }
-            espera = folga > .5 ? t + folga : 0;
+            auto rel = vias.relogio(t); if (rel) dif = rel->first, erro = rel->second;
+            const std::string para = url.empty() ? SITE : url;
+            if (t < espera) {}
+            else if (cod.empty()) e = "parado";
+            else if (!Correio::valido(para)) e = "endereço inválido";
+            else if (!p || t - p->t_leitura > VELHA || !p->perto(mapa) || !p->proxima(t)) { fim(cod, url); e = "esperando a leitura da imagem"; }
+            else if (!vias.cabe(t)) {}
+            else if (!rel) { vias.mandar({cod, para, "{\"id\":\"" + id + "\",\"rank\":0,\"ping\":true}", t}); e = "acertando o relógio"; }
+            else {
+                // o que mudou: tudo menos as horas, que andam sozinhas
+                std::string corpo = p->corpo(t, mapa, rel->first, rel->second, id); if (falta) corpo.insert(corpo.size() - 1, ",\"lacks\":" + std::to_string(falta));
+                size_t i = corpo.find("\"people\""); std::string agora_ = corpo.substr(i == std::string::npos ? 0 : i);
+                // Sem mudanca, repete a cada BATIDA, se a ultima chegou; se ela se perdeu ou esta atrasada, vai de novo ja
+                if (t - mandado >= (agora_ == antes && entregue >= mandado ? BATIDA : ENTRE)) vias.mandar({cod, para, std::move(corpo), t, t - p->t_leitura, true}), antes = std::move(agora_), mandado = t;
+            }
             if (e != dito) blog(LOG_NORMAL, "[onda-totem] site: %s", (dito = e).c_str()), contas.anota("site: " + e);
-            if (auto k = c.relogio()) dif = k->first, erro = k->second;
-            std::lock_guard l(t_foto); estado_site = e; nomes = c.nomes;
+            std::lock_guard l(t_foto); estado_site = e; nomes = vias.nomes();
         }
-        fim(cod);
+        fim(cod, url);
     }
 
     // O registro vai na hora calma: longe do totem, em outro andar, ou com ninguem na linha da proxima onda e ela ainda longe. O que esperou
@@ -350,7 +291,7 @@ struct Filtro {
     // Cada envio e uma linha com o `id` e a versao, que o site precisa para contar os envios, e o registro criptografado.
     void arquivar() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        Correio c; c.pare = &sair; std::deque<Pacote> guardados; size_t peso = 0; double pergunta = 0, espera = 0; std::string cod, url, perguntei; Maquina maquina; std::string ficha, frente; double olhei = 0, fichei = 0; uint32_t quadros_antes = 0, tarde_antes = 0;
+        Correio c; c.pare = &sair; c.limite = 5; std::deque<Pacote> guardados; size_t peso = 0; double pergunta = 0, espera = 0; std::string cod, url, perguntei; Maquina maquina; std::string ficha, frente; double olhei = 0, fichei = 0; uint32_t quadros_antes = 0, tarde_antes = 0;
         const std::string quem = "{\"id\":\"" + id + "\",\"v\":\"" VERSAO_TEXTO "\"";
         while (true) try {
             std::optional<Registro> r;
@@ -390,7 +331,7 @@ struct Filtro {
             auto tira = [&](auto k) { peso -= k->peso(); guardados.erase(k); };
             while (!guardados.empty() && peso > 30'000'000) tira(sobra(guardados));
             while (!guardados.empty() && t - guardados.front().t > 1500) tira(guardados.begin());
-            if (t < espera || !c.abrir(url.empty() ? SITE : url)) continue;
+            if (t < espera || t < rede_ruim || !c.abrir(url.empty() ? SITE : url)) continue;
             auto calma = [&](size_t n, double velho) { double a = agora(); return a - lido_em > 5 || a + .3 + n / 1.1e5 < (a - velho > 300 ? std::max(calmo.load(), brecha.load()) : calmo.load()); };
             if (!pede && t >= pergunta) {
                 if (!calma(100, t)) continue;

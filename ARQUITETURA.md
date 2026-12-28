@@ -77,6 +77,10 @@ onda. Sem isso, ou sem lugar confirmado, não envia nada.
 JSON de até 3 KB por HTTPS. Envia quando algo muda, com intervalo mínimo de 90 ms, e repete a cada 1 s sem mudança. Leitura com mais de 2 s não é
 enviada.
 
+São três conexões. Se a resposta não chega em duas vezes a menor ida e volta conhecida mais 100 ms, a leitura seguinte sai por outra. O prazo de cada
+envio é 1,5 s. A leitura que chega depois de uma mais nova recebe 410 e é ignorada. A diferença entre os relógios sai das três respostas de menor erro
+dos últimos 10 min; o erro é meia ida e volta mais 0,1 ms por segundo de idade.
+
 | Campo | Conteúdo |
 |---|---|
 | `id` | número sorteado quando o filtro abre |
@@ -111,7 +115,8 @@ leitura já usa. Só vira JPEG quando alguém toma. Se o OBS atrasar mais de 1% 
 | Arquivo | Função |
 |---|---|
 | `casca.cpp` | registro no OBS e atualização |
-| `plugin.cpp` | opções, cópia do quadro, envio |
+| `plugin.cpp` | opções, cópia do quadro, quando enviar |
+| `correio.h` | conexões, prazo do envio, relógio |
 | `visao.cpp` | leitura do quadro |
 | `onda.cpp` | hora da onda e quem ela pega |
 | `lista.cpp`, `avisos.cpp` | Party List, amuleto, anel e boost |
@@ -121,5 +126,5 @@ leitura já usa. Só vira JPEG quando alguém toma. Se o OBS atrasar mais de 1% 
 | `selo.h`, `chave_registro.h` | criptografia do registro |
 | `mapa.h`, `chao.h`, `muro.h`, `avisos_modelos.h`, `lista_modelo.h` | tabelas geradas |
 | `testar.cpp` | roda a leitura em um vídeo, sem o OBS |
-| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp`, `testar_lugar.cpp`, `testar_provas.cpp` | testes |
+| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp`, `testar_lugar.cpp`, `testar_provas.cpp`, `testar_correio.cpp` | testes |
 | `instalar/` | instalador |
