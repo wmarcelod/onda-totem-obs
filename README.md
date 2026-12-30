@@ -57,7 +57,8 @@ Só perto de um totem:
 - hora e lado da próxima onda;
 - nome, vida, mana e posição de quem é da pt, e quem vai tomar o dano;
 - desenho de 17 x 13 casas em volta, com paredes e magic walls;
-- se acabou o amuleto, o anel ou o boost de XP (dá para desmarcar).
+- quando o Gran Sio (`exura gran sio`) de quem está com o filtro volta da recarga, e se acabou o amuleto, o anel ou o boost de XP (dá para
+  desmarcar).
 
 A página é pública.
 
@@ -66,6 +67,8 @@ A página é pública.
 Em algumas salas o servidor guarda um registro para depuração. Eu ligo por sala. Nas outras, nada disto é enviado.
 
 - Tudo o que o filtro leu: posição da pt no mapa, vida, magic walls, ondas, o que avisou e quem tomou.
+- No servidor, uma vez por segundo: vida, mana, nível e casa de cada um da pt. A cada onda, o mapa juntado de todas as transmissões. Cada uso do
+  Gran Sio.
 - Tempos de cada etapa: desenho, cópia, leitura, envio e resposta.
 - Computador: Windows, processador, memória, placa de vídeo e driver, monitores, tipo de rede, versão e ajustes do OBS, e o uso de cada um por
   minuto. Diz se a janela da frente é o jogo, o OBS ou outra, sem o nome. Não vai nome do computador ou da conta, IP local, número de série nem

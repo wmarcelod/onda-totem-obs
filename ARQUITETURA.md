@@ -20,7 +20,19 @@ A leitura (`visao.cpp`) tira de cada quadro:
   da casa vazia (nota menor que 0,35);
 - a onda, comparando o rosa de cada casa com o de cerca de 0,1 s antes. Vale com 5 casas ou mais acesas no cone de um lado. A nota é a parte do cone
   que acendeu menos 1,5 vez a parte de fora;
-- vida e mana (`lista.cpp`), amuleto, anel e boost (`avisos.cpp`).
+- vida e mana (`lista.cpp`), amuleto, anel e boost (`avisos.cpp`);
+- a recarga do Gran Sio (`recarga.cpp`), na barra embaixo da janela do jogo.
+
+## Gran Sio
+
+A barra de recarga tem 10 ícones fixos, um por grupo de magias, de 25 em 25 px. A 255 px do primeiro começam as magias em recarga, em qualquer
+ordem. O filtro acha a barra pelos ícones fixos (média das 10 correlações de 0,8 ou mais) e olha 16 posições a cada 0,1 s.
+
+O ícone do Sio (`exura sio`) tem 0,84 de correlação com o do Gran Sio. Por isso cada posição é comparada com os dois: vale com nota de 0,8 ou mais no
+Gran Sio, 0,08 acima da nota do Sio, em duas leituras seguidas.
+
+A volta é 60 s depois da primeira leitura, ou quando o ícone some por 0,4 s com a barra na tela. Se o filtro abre no meio da recarga, a linha branca
+embaixo do ícone (14 px no uso, 0 na volta) dá o tempo que falta, com erro de até 6 s. Com 90 s sem ver a barra, o estado é descartado.
 
 ## Posição
 
@@ -89,6 +101,7 @@ dos últimos 10 min; o erro é meia ida e volta mais 0,1 ms por segundo de idade
 | `people` | até 12 pessoas: nome, lados que pegam, casa no desenho, vida, mana |
 | `map` | desenho de 17 x 13 casas |
 | `lacks` | amuleto, anel e boost que acabaram |
+| `embrace` | hora em que o Gran Sio volta, no relógio do servidor; vazio antes do primeiro uso |
 
 O filtro mede a diferença entre o relógio local e o do servidor antes de enviar.
 
@@ -120,11 +133,12 @@ leitura já usa. Só vira JPEG quando alguém toma. Se o OBS atrasar mais de 1% 
 | `visao.cpp` | leitura do quadro |
 | `onda.cpp` | hora da onda e quem ela pega |
 | `lista.cpp`, `avisos.cpp` | Party List, amuleto, anel e boost |
+| `recarga.cpp` | recarga do Gran Sio |
 | `diario.cpp`, `trilha.h`, `pacote.h` | registro |
 | `sequencia.h` | imagens em volta da onda |
 | `maquina.cpp` | dados do computador para o registro |
 | `selo.h`, `chave_registro.h` | criptografia do registro |
-| `mapa.h`, `chao.h`, `muro.h`, `avisos_modelos.h`, `lista_modelo.h` | tabelas geradas |
+| `mapa.h`, `chao.h`, `muro.h`, `avisos_modelos.h`, `lista_modelo.h`, `recarga_modelos.h` | tabelas geradas |
 | `testar.cpp` | roda a leitura em um vídeo, sem o OBS |
-| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp`, `testar_lugar.cpp`, `testar_provas.cpp`, `testar_correio.cpp` | testes |
+| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp`, `testar_lugar.cpp`, `testar_provas.cpp`, `testar_correio.cpp`, `testar_recarga.cpp` | testes |
 | `instalar/` | instalador |
