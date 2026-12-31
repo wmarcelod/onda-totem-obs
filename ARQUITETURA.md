@@ -31,8 +31,10 @@ ordem. O filtro acha a barra pelos ícones fixos (média das 10 correlações de
 O ícone do Sio (`exura sio`) tem 0,84 de correlação com o do Gran Sio. Por isso cada posição é comparada com os dois: vale com nota de 0,8 ou mais no
 Gran Sio, 0,08 acima da nota do Sio, em duas leituras seguidas.
 
-A volta é 60 s depois da primeira leitura, ou quando o ícone some por 0,4 s com a barra na tela. Se o filtro abre no meio da recarga, a linha branca
-embaixo do ícone (14 px no uso, 0 na volta) dá o tempo que falta, com erro de até 6 s. Com 90 s sem ver a barra, o estado é descartado.
+A volta é 60 s depois da primeira leitura, ou quando o ícone some por 0,4 s com a barra na tela. A linha branca embaixo do ícone (14 px no uso, 0 na
+volta, 4,2 s por px) erra até 1 px, cerca de 4 s. Ela só define a volta em dois casos: o filtro não viu o uso (abriu no meio da recarga, ou a barra
+estava tampada), ou discorda da contagem por mais de 3 px em três leituras seguidas. Se a hora passa e o ícone continua lá por mais de 1 s, a volta é
+recalculada pela linha, de uma vez. Com 90 s sem ver a barra, o estado é descartado.
 
 ## Posição
 

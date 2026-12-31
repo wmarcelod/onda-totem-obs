@@ -16,7 +16,9 @@ static const int CASAS = 16;                         // quantas casas de magia s
 static const double CADA = .1;                       // segundos entre duas olhadas
 static const double SAIU = .4;                       // segundos sem o icone, com a barra no lugar, para dizer que voltou
 static const double CEGO = 90;                       // segundos sem a barra: pode ter havido outro uso que ninguem viu
-static const double POR_PX = 4.2;                    // segundos por px da linha branca, que vai de 14 px a 0 nos 60 s
+static const double POR_PX = 4.2, MEIO = .4;         // segundos por px da linha branca, que vai de 14 px a 0 nos 60 s; com n px faltam (n + MEIO) * POR_PX
+static const double VIU = .5;                        // o icone entrou ate estes segundos depois de a barra ser vista sem ele: o uso foi visto
+static const double PASSOU = 1;                      // segundos depois da hora com o icone ainda la, para adiar a hora
 
 Recarga::Recarga() : sio(Avisos::abrir(SIO, ICONE_L, ICONE_A, 3)), gran(Avisos::abrir(GRAN_SIO, ICONE_L, ICONE_A, 3)) {
     for (auto g : GRUPOS) grupos.push_back(Avisos::abrir(g, ICONE_L, ICONE_A, 3));
@@ -78,21 +80,22 @@ void Recarga::ver(const Quadro &q, double t, bool inteiro, std::optional<int> ab
     if (o.gran) {
         t_saiu = -1; if (t_veio < 0) t_veio = t, seguidas = 0;
         if (++seguidas < 2) return;                  // um quadro so nao basta
-        // Pela linha branca, quanto falta, com 1,5 px de duvida para cada lado
-        const double conta = t + o.largura * POR_PX, menos = conta - 1.5 * POR_PX, mais = conta + 1.5 * POR_PX;
+        const double conta = t + (o.largura + MEIO) * POR_PX, erra = 3 * POR_PX;      // a volta pela linha branca, e quanto ela pode errar
         if (!usado) {
-            // Apareceu agora: foi usado, e volta em 60 s. Se a linha ja esta curta, foi usado antes de este filtro olhar, e vale a linha.
-            usado = true; fora = 0; fim = t_veio + RECARGA; if (fim > mais) fim = conta;
+            // Apareceu agora: foi usado, e volta em 60 s. Se ninguem viu a barra sem ele logo antes, ou se a linha ja esta curta, foi usado
+            // antes de este filtro olhar, e vale a linha.
+            usado = true; fora = 0; fim = t_veio + RECARGA; if (t_veio - t_sem > VIU || fim - conta > erra) fim = conta;
             relato += "gran sio: em recarga, volta em " + std::to_string(std::lround(fim - t)) + " s\n";
-        } else if (fim < menos || fim > mais) {
-            // A linha discorda da conta por 3 olhadas: vale a linha. Comprida de novo: outro uso, com a barra tampada entre os dois.
-            // Curta demais: alguma coisa adiantou a recarga.
+        } else if (std::abs(fim - conta) > erra) {
+            // A conta de quem viu o uso acerta em decimos, e a linha nao: ela so vale com mais de 3 px de diferenca, por 3 olhadas. Comprida de novo:
+            // outro uso, com a barra tampada entre os dois. Curta demais: alguma coisa adiantou a recarga.
             if (++fora >= 3) fora = 0, fim = conta, relato += "gran sio: acertado pela barra, volta em " + std::to_string(std::lround(fim - t)) + " s\n";
         } else fora = 0;
-        if (fim < t) fim = t + CADA;                 // enquanto o icone esta la, ainda nao voltou
+        // Passou da hora com o icone la: a hora vai para a frente de uma vez. Aos poucos, a pagina alternaria entre pronto e 1 s.
+        if (t - fim > PASSOU) fim = conta, relato += "gran sio: passou da hora, volta em " + std::to_string(std::lround(fim - t)) + " s\n";
         return;
     }
-    t_veio = -1; seguidas = 0;
+    t_veio = -1; seguidas = 0; t_sem = t;
     if (!usado) return;
     if (t_saiu < 0) t_saiu = t;
     if (t - t_saiu < SAIU) return;

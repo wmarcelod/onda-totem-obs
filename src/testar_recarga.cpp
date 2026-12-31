@@ -24,11 +24,12 @@ struct Tela {
         for (int j = 0; j < ICONE_A; j++) for (int i = 0; i < ICONE_L; i++) for (int k = 0; k < 3; k++) { const char *p = hexa + (((size_t)j * ICONE_L + i) * 3 + k) * 2; b[((size_t)(cy + 1 + j) * w + cx + 1 + i) * 4 + k] = (uint8_t)((d(p[0]) * 16 + d(p[1])) * brilho); }
     }
     // magias: 'G' o Gran Sio, 's' o Sio, 'x' outra (aqui, um icone de grupo). falta: segundos ate o Gran Sio voltar
-    void barra(const std::string &magias, double falta = 0) {
+    // px: a largura da linha branca, em vez da que `falta` da
+    void barra(const std::string &magias, double falta = 0, int px = -1) {
         limpa(); for (int k = 0; k < 10; k++) icone(GRUPOS[k], x + k * 25, y, k % 3 ? .35 : 1);
         for (size_t k = 0; k < magias.size(); k++) {
             const int cx = x + 255 + (int)k * 25; icone(magias[k] == 'G' ? GRAN_SIO : magias[k] == 's' ? SIO : GRUPOS[(k + 3) % 10], cx, y);
-            const int l = magias[k] == 'G' ? (int)std::lround(falta / 4.2) : 7; for (int i = 0; i < l; i++) for (int j = 20; j < 22; j++) for (int c = 0; c < 3; c++) b[((size_t)(y + j) * w + cx + i) * 4 + c] = 240;
+            const int l = magias[k] == 'G' ? px < 0 ? (int)std::lround(falta / 4.2) : px : 7; for (int i = 0; i < l; i++) for (int j = 20; j < 22; j++) for (int c = 0; c < 3; c++) b[((size_t)(y + j) * w + cx + i) * 4 + c] = 240;
         }
     }
     void olha() { const bool tudo = !parcial || r.quer_inteiro(t); r.ver({b.data(), w, h, w * 4}, t, tudo, h / 2); t += .1; }
@@ -72,6 +73,32 @@ static void sinteticos() {
         Tela a; const double usou = a.t; for (int i = 0; i < 560; i++) a.barra("xG", std::max(0., usou + 56 - a.t)), a.olha();
         for (int i = 0; i < 8; i++) a.barra("x"), a.olha();
         confere(a.falta() <= 0 && std::abs(*a.r.volta(a.t) - usou - 56) < .3, "adiantada: voltou quando o icone saiu");
+    }
+    { // a linha branca 1 px mais curta que o normal, como em 31/12/2026, e o icone 0,4 s a mais na barra: a hora do uso nao muda
+        Tela a; for (int i = 0; i < 20; i++) a.barra("s"), a.olha();
+        const double usou = a.t; int mudou = 0; double antes = 0;
+        for (int i = 0; i < 604; i++) {
+            a.barra(i % 10 < 6 ? "sG" : "G", 0, std::max(0, (int)std::lround((usou + 58 - a.t) / 4.2) - 1)); a.olha();
+            const double v = a.r.volta(a.t).value_or(0); if (v != antes) mudou++, antes = v;
+        }
+        confere(mudou == 1 && std::abs(antes - usou - 60) < .15, "a linha curta por 1 px nao mexe na hora");
+        for (int i = 0; i < 8; i++) a.barra("s"), a.olha();
+        confere(std::abs(*a.r.volta(a.t) - usou - 60) < .5, "voltou uma vez so");
+    }
+    { // comecou a olhar no meio, e a linha diz menos do que falta: a hora vai para a frente em saltos, sem alternar entre pronto e 1 s
+        Tela a; const double fim = a.t + 30; int mudou = 0, passou = 0; double antes = 0;
+        for (int i = 0; i < 300; i++) {
+            a.barra("Gx", 0, std::max(0, (int)((fim - a.t) / 4.2) - 1)); a.olha();
+            const double v = a.r.volta(a.t).value_or(0); if (v != antes) mudou++, antes = v;
+            passou += v && a.t - v > 1.2;
+        }
+        confere(mudou <= 5 && !passou && std::abs(antes - fim) < 3, "a hora anda em saltos");
+        for (int i = 0; i < 8; i++) a.barra("x"), a.olha();
+        confere(a.falta() <= 0 && std::abs(*a.r.volta(a.t) - fim) < 1.3, "voltou quando o icone saiu, vindo do meio");
+    }
+    { // comecou a olhar 10 s depois do uso: 60 s contados de agora passariam da hora
+        Tela a; const double usou = a.t - 10; for (int i = 0; i < 30; i++) a.barra("Gx", 0, (int)((usou + 60 - a.t) / 4.2)), a.olha();
+        confere(std::abs(*a.r.volta(a.t) - usou - 60) < 4.5, "sem ver o uso, vale a linha desde o comeco");
     }
     { // a captura muda de tamanho, e a barra de lugar
         Tela a; for (int i = 0; i < 20; i++) a.barra("G", 60), a.olha();

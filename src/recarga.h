@@ -27,8 +27,8 @@ private:
     Olhada olhar(const Quadro &q) const;
     std::vector<Avisos::Modelo> grupos; Avisos::Modelo sio, gran;
     std::optional<std::array<int, 2>> barra;         // o canto do primeiro icone
-    // Horas (s): a ultima procura, a ultima olhada, a ultima vez com a barra no lugar, desde quando o icone aparece e desde quando falta
+    // Horas (s): a ultima procura, a ultima olhada, a ultima vez com a barra no lugar, a ultima com ela sem o icone, desde quando o icone aparece e desde quando falta
     // (-1: nao), e a hora em que volta (-1: nunca visto). tentativas: procuras seguidas sem achar. seguidas: olhadas iguais em seguida; fora: em seguida com a linha branca fora do
     // esperado. lw, lh: o tamanho da imagem
-    double t_procura = -1e9, t_olhou = -1e9, t_barra = -1e9, t_veio = -1, t_saiu = -1, fim = -1; bool usado = false; int tentativas = 0, seguidas = 0, fora = 0, lw = 0, lh = 0;
+    double t_procura = -1e9, t_olhou = -1e9, t_barra = -1e9, t_sem = -1e9, t_veio = -1, t_saiu = -1, fim = -1; bool usado = false; int tentativas = 0, seguidas = 0, fora = 0, lw = 0, lh = 0;
 };
