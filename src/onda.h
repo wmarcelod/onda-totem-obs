@@ -31,6 +31,8 @@ public:
     std::vector<Membro> gente;                       // eu primeiro
     std::map<Casa, Muro> muros;                      // as magic walls de pe na ultima leitura
     std::vector<Lista::Membro> lista; Vida minha;     // a vida e a mana, do painel da party e das minhas barras
+    // A troca (swap) de lugar com uma criatura, marcada em cada um: a hora do efeito e quantas criaturas havia na tela. Quem chama a poe, de troca.h
+    struct Marcada { double t; int bichos; }; std::map<std::string, Marcada> trocas;
     double t_leitura = -1e9; std::optional<Casa> eu; // a hora da ultima leitura que disse onde estou, e a minha casa nela
 private:
     struct Vista { double t; int lado, casas; }; std::deque<Vista> vistas;          // as ultimas ondas vistas na tela: a hora, o lado e quantas casas acenderam

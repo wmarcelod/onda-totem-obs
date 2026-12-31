@@ -21,7 +21,8 @@ A leitura (`visao.cpp`) tira de cada quadro:
 - a onda, comparando o rosa de cada casa com o de cerca de 0,1 s antes. Vale com 5 casas ou mais acesas no cone de um lado. A nota é a parte do cone
   que acendeu menos 1,5 vez a parte de fora;
 - vida e mana (`lista.cpp`), amuleto, anel e boost (`avisos.cpp`);
-- a recarga do Gran Sio (`recarga.cpp`), na barra embaixo da janela do jogo.
+- a recarga do Gran Sio (`recarga.cpp`), na barra embaixo da janela do jogo;
+- a marca do swap (`troca.cpp`), na casa de cada um da pt.
 
 ## Gran Sio
 
@@ -35,6 +36,22 @@ A volta é 60 s depois da primeira leitura, ou quando o ícone some por 0,4 s co
 volta, 4,2 s por px) erra até 1 px, cerca de 4 s. Ela só define a volta em dois casos: o filtro não viu o uso (abriu no meio da recarga, ou a barra
 estava tampada), ou discorda da contagem por mais de 3 px em três leituras seguidas. Se a hora passa e o ícone continua lá por mais de 1 s, a volta é
 recalculada pela linha, de uma vez. Com 90 s sem ver a barra, o estado é descartado.
+
+## Swap
+
+Algumas criaturas trocam de lugar com alguém da pt. De 2,1 a 2,5 s antes, o jogo desenha um efeito na casa da pessoa: 10 quadros de 50 ms, linhas de 1
+ponto de grossura. Cerca de metade das marcas não vira troca, porque a pessoa sai do alcance ou a criatura morre.
+
+1. Grade. A janela achada pela leitura pode errar de 1 a 4 px, e isso borra linhas dessa grossura. Com 12 quadros, um a cada 0,4 s, o filtro mede onde a
+   imagem começa a mudar (as bordas) e o deslocamento em que as viradas de um ponto do jogo para o outro caem nas colunas e linhas de maior diferença. A
+   imagem é reduzida para 480 x 352, um ponto por ponto do jogo.
+2. Fundo. Para cada casa, a mediana de cada ponto nos quadros de 0,3 s antes até 0,5 s depois, compensado o movimento da tela.
+3. Nota. A opacidade do efeito nos pontos que cada quadro devia mostrar, menos a dos outros pontos do desenho. Vale acima de 0,24, com 7 quadros ou mais
+   e caindo quando a hora é deslocada em um desenho (menos de 60% um antes, menos de 80% um depois).
+4. Dono. Quem estava na casa ou ao lado. Se o nome estava coberto, quem sumiu da tela há menos de 8 s e podia ter chegado ali.
+
+As casas da pt são conferidas em todo quadro. As vizinhas, e as que alguém fora da vista pode ter alcançado, passam antes por uma conta com três quadros do
+efeito e 1/4 dos pontos. O resultado sai 0,4 s depois da marca, com 8 dos 10 quadros vistos.
 
 ## Posição
 
@@ -100,7 +117,7 @@ dos últimos 10 min; o erro é meia ida e volta mais 0,1 ms por segundo de idade
 | `id` | número sorteado quando o filtro abre |
 | `at`, `side` | hora da próxima onda no relógio do servidor; lado (0 norte, 1 leste, 2 sul, 3 oeste) |
 | `seen`, `error` | hora da leitura; margem de erro em ms |
-| `people` | até 12 pessoas: nome, lados que pegam, casa no desenho, vida, mana |
+| `people` | até 12 pessoas: nome, lados que pegam, casa no desenho, vida, mana, hora da marca do swap e criaturas na tela |
 | `map` | desenho de 17 x 13 casas |
 | `lacks` | amuleto, anel e boost que acabaram |
 | `embrace` | hora em que o Gran Sio volta, no relógio do servidor; vazio antes do primeiro uso |
@@ -136,11 +153,12 @@ leitura já usa. Só vira JPEG quando alguém toma. Se o OBS atrasar mais de 1% 
 | `onda.cpp` | hora da onda e quem ela pega |
 | `lista.cpp`, `avisos.cpp` | Party List, amuleto, anel e boost |
 | `recarga.cpp` | recarga do Gran Sio |
+| `troca.cpp` | marca do swap |
 | `diario.cpp`, `trilha.h`, `pacote.h` | registro |
 | `sequencia.h` | imagens em volta da onda |
 | `maquina.cpp` | dados do computador para o registro |
 | `selo.h`, `chave_registro.h` | criptografia do registro |
-| `mapa.h`, `chao.h`, `muro.h`, `avisos_modelos.h`, `lista_modelo.h`, `recarga_modelos.h` | tabelas geradas |
+| `mapa.h`, `chao.h`, `muro.h`, `avisos_modelos.h`, `lista_modelo.h`, `recarga_modelos.h`, `troca_modelos.h` | tabelas geradas |
 | `testar.cpp` | roda a leitura em um vídeo, sem o OBS |
-| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp`, `testar_lugar.cpp`, `testar_provas.cpp`, `testar_correio.cpp`, `testar_recarga.cpp` | testes |
+| `testar_recorte.cpp`, `testar_pacote.cpp`, `testar_selo.cpp`, `testar_sequencia.cpp`, `testar_lugar.cpp`, `testar_provas.cpp`, `testar_correio.cpp`, `testar_recarga.cpp`, `testar_troca.cpp` | testes |
 | `instalar/` | instalador |

@@ -32,6 +32,7 @@
 #include "selo.h"
 #include "sequencia.h"
 #include "trilha.h"
+#include "troca.h"
 
 static const char *SITE = "https://totem.marcelod.com.br/publish";
 static const uint64_t CADA_NS = 50'000'000;          // um quadro a cada 50 ms
@@ -175,7 +176,7 @@ struct Filtro {
     // ate quando ha calma para mandar o registro
     void ler() {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); nucleo_rapido();
-        Visao visao; Painel painel; Avisos avisos; Lista lista; Recarga recarga; Diario diario; Trilha trilha; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito, dita_vida; int falta = 0, minuto = -1; double perdi = 0, tirei = -1e9;
+        Visao visao; Painel painel; Avisos avisos; Lista lista; Recarga recarga; Troca troca; Diario diario; Trilha trilha; std::vector<uint8_t> meu; std::vector<RECT> onde; std::string dito, dita_vida; int falta = 0, minuto = -1; double perdi = 0, tirei = -1e9;
         while (true) {
             int lw, lh; double t; bool inteiro; const bool avisa = avisar;
             {
@@ -195,11 +196,18 @@ struct Filtro {
             recarga.ver(q, t, inteiro, visao.janela ? std::optional((int)(visao.janela->y + visao.janela->h)) : std::nullopt);
             for (size_t i = 0, k; (k = recarga.relato.find('\n', i)) != std::string::npos; i = k + 1) { const std::string v = recarga.relato.substr(i, k - i); blog(LOG_NORMAL, "[onda-totem] %s", v.c_str()); contas.anota(v); }
             recarga.relato.clear();
+            // a troca, so onde ha totem: fora dali nada vai para o site
+            if (avisa && r.eu && r.minimapa && visao.janela && painel.perto(visao.mapa)) {
+                std::vector<Troca::Alguem> gente; for (auto &m : painel.gente) gente.push_back({m.nome, m.casa, m.visto});
+                troca.ver(q, t, *visao.janela, *r.eu, visao.fx, visao.fy, gente, r.bichos);
+            }
+            for (size_t i = 0, k; (k = troca.relato.find('\n', i)) != std::string::npos; i = k + 1) { const std::string v = troca.relato.substr(i, k - i); blog(LOG_NORMAL, "[onda-totem] %s", v.c_str()); contas.anota(v); }
+            troca.relato.clear(); painel.trocas.clear(); if (avisa) for (auto &[n, m] : troca.marcas) if (t - m.t < 4) painel.trocas[n] = {m.t, m.bichos};
             if (std::string v = lista.estado(); v != dita_vida) contas.anota("vida e mana: " + (dita_vida = v));
 
             onde.clear();
             if (visao.janela && (visao.canto_mapa || visao.sem_mapa())) {
-                auto &j = *visao.janela; onde = {{(LONG)j.x, (LONG)j.y, (LONG)std::min<double>(lw, j.x + j.w + 1), (LONG)std::min<double>(lh, j.y + j.h + 1)}};
+                auto &j = *visao.janela; const int s = troca.sobra(); onde = {{std::max(0L, (LONG)j.x - s), std::max(0L, (LONG)j.y - s), (LONG)std::min<double>(lw, j.x + j.w + 1 + s), (LONG)std::min<double>(lh, j.y + j.h + 1 + s)}};
                 if (visao.canto_mapa) { LONG mx = (*visao.canto_mapa)[0], my = (*visao.canto_mapa)[1]; onde.push_back({mx, my, std::min<LONG>(lw, mx + 110), std::min<LONG>(lh, my + 112)}); }
                 auto mais = avisos.areas(); for (auto &k : lista.areas()) mais.push_back(k); for (auto &k : recarga.areas()) mais.push_back(k);
                 for (auto &[x, y, l, a] : mais) onde.push_back({std::max(0, x), std::max(0, y), std::min(lw, x + l), std::min(lh, y + a)});
@@ -389,7 +397,7 @@ static const Nucleo NUCLEO = {
         auto p = obs_properties_create();
         obs_properties_add_text(p, "sala", "Nome da sala", TEXTO_COMUM);      // o nome vale mais: quem tem codigo e escreve uma sala vai para a sala
         obs_properties_add_text(p, "codigo", "ou código da party", TEXTO_SENHA);
-        obs_properties_add_bool(p, "avisar", "Mostrar no site a recarga do Gran Sio e quando acabar amuleto, anel ou boost de XP");
+        obs_properties_add_bool(p, "avisar", "Mostrar no site a troca (swap), a recarga do Gran Sio e quando acabar amuleto, anel ou boost de XP");
         obs_properties_add_bool(p, "registro", "Mandar o registro do que o filtro leu, para achar os erros");
         obs_properties_add_bool(p, "imagens", "Mandar imagens junto com o registro");
         obs_properties_add_text(p, "estado", d ? ((Filtro *)d)->estado().c_str() : "", TEXTO_AVISO);

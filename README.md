@@ -57,8 +57,8 @@ Só perto de um totem:
 - hora e lado da próxima onda;
 - nome, vida, mana e posição de quem é da pt, e quem vai tomar o dano;
 - desenho de 17 x 13 casas em volta, com paredes e magic walls;
-- quando o Gran Sio (`exura gran sio`) de quem está com o filtro volta da recarga, e se acabou o amuleto, o anel ou o boost de XP (dá para
-  desmarcar).
+- quem foi marcado para o swap e quantas criaturas havia na tela, quando o Gran Sio (`exura gran sio`) de quem está com o filtro volta da recarga, e se
+  acabou o amuleto, o anel ou o boost de XP (dá para desmarcar).
 
 A página é pública.
 
